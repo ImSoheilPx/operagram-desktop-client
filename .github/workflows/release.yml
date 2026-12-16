@@ -25,6 +25,7 @@ jobs:
       OPERAGRAM_BUILD: '0.1.0'
       OPERAGRAM_BUILD_MONITOR: '0'
       OPERAGRAM_BUILD_JOBS: '2'
+      DOCKER_BUILD_RECORD_UPLOAD: 'false'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -41,6 +42,32 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y python3-jinja2
       - uses: docker/setup-buildx-action@v3
+        with:
+          buildkitd-config-inline: |
+            [worker.oci]
+              max-parallelism = 1
+      - name: Generate portable build environment
+        working-directory: Telegram/build/docker/centos_env
+        run: JOBS="$OPERAGRAM_BUILD_JOBS" LTO= DEBUG= python3 gen_dockerfile.py > "$RUNNER_TEMP/operagram.Dockerfile"
+      - name: Check and cache Rust dependencies
+        uses: docker/build-push-action@v6
+        with:
+          context: Telegram/build/docker/centos_env
+          file: ${{ runner.temp }}/operagram.Dockerfile
+          target: tdesktop_rust
+          cache-from: type=gha,scope=operagram-linux-rust
+          cache-to: type=gha,scope=operagram-linux-rust,mode=max,ignore-error=true
+      - name: Build and cache portable dependencies
+        uses: docker/build-push-action@v6
+        with:
+          context: Telegram/build/docker/centos_env
+          file: ${{ runner.temp }}/operagram.Dockerfile
+          load: true
+          tags: tdesktop:centos_env
+          cache-from: |
+            type=gha,scope=operagram-linux-rust
+            type=gha,scope=operagram-linux-deps
+          cache-to: type=gha,scope=operagram-linux-deps,mode=max,ignore-error=true
       - name: Build portable Linux client
         run: bash scripts/build-linux.sh --docker --release --no-monitor
       - name: Package Linux client
