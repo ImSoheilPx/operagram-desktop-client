@@ -6,13 +6,19 @@ on:
         description: Release tag
         required: true
         default: v0.1.0
+      linux_run:
+        description: Optional previous Linux run to reuse without source changes
+        required: false
+        default: ''
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: release
   cancel-in-progress: false
 jobs:
   linux:
+    if: inputs.linux_run == ''
     runs-on: ubuntu-latest
     timeout-minutes: 360
     env:
@@ -87,7 +93,7 @@ jobs:
       - name: Prepare dependencies
         shell: cmd
         working-directory: TBuild/tdesktop
-        run: Telegram\build\prepare\win.bat skip-debug silent
+        run: Telegram\build\prepare\win.bat silent
       - name: Configure and build
         shell: cmd
         working-directory: TBuild/tdesktop/Telegram
@@ -106,8 +112,38 @@ jobs:
           name: windows
           path: release/*
           if-no-files-found: error
+  linux-reuse:
+    if: inputs.linux_run != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify source and wait for Linux build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PREVIOUS_RUN: ${{ inputs.linux_run }}
+        run: |
+          [[ "$PREVIOUS_RUN" =~ ^[0-9]+$ ]]
+          previous_sha=$(gh api "repos/$GH_REPO/actions/runs/$PREVIOUS_RUN" --jq .head_sha)
+          git diff --exit-code "$previous_sha" HEAD -- . ':!.github/workflows/release.yml'
+          for attempt in {1..1080}; do
+            result=$(gh api "repos/$GH_REPO/actions/runs/$PREVIOUS_RUN/jobs" --jq '.jobs[] | select(.name == "linux") | .conclusion')
+            if [ "$result" = success ]; then break; fi
+            if [ -n "$result" ]; then echo "Linux build ended: $result"; exit 1; fi
+            sleep 20
+          done
+          gh run download "$PREVIOUS_RUN" --name linux --dir release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-reused
+          path: release/*
+          if-no-files-found: error
   publish:
-    needs: [linux, windows]
+    needs: [linux, windows, linux-reuse]
+    if: always() && needs.windows.result == 'success' && (needs.linux.result == 'success' || needs['linux-reuse'].result == 'success')
     runs-on: ubuntu-latest
     permissions:
       contents: write
