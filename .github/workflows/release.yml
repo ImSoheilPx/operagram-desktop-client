@@ -96,11 +96,29 @@ jobs:
           $pc = Join-Path $env:GITHUB_WORKSPACE 'TBuild/Libraries/win64/local/lib/pkgconfig'
           $posix = '/' + $pc.Substring(0, 1).ToLower() + $pc.Substring(2).Replace('\', '/')
           "PKG_CONFIG_PATH=$posix" >> $env:GITHUB_ENV
+      - uses: actions/cache/restore@v4
+        id: dependencies
+        with:
+          path: |
+            TBuild/Libraries
+            TBuild/ThirdParty
+          key: desktop-deps-${{ runner.os }}-${{ hashFiles('TBuild/tdesktop/Telegram/build/prepare/**') }}-${{ github.run_id }}
+          restore-keys: |
+            desktop-deps-${{ runner.os }}-${{ hashFiles('TBuild/tdesktop/Telegram/build/prepare/**') }}-
+            desktop-deps-${{ runner.os }}-
       - name: Prepare dependencies
         shell: cmd
         working-directory: TBuild/tdesktop
         run: |
           call Telegram\build\prepare\win.bat silent
+      - uses: actions/cache/save@v4
+        if: always() && steps.dependencies.outputs.cache-hit != 'true'
+        continue-on-error: true
+        with:
+          path: |
+            TBuild/Libraries
+            TBuild/ThirdParty
+          key: ${{ steps.dependencies.outputs.cache-primary-key }}
       - name: Configure and build
         shell: cmd
         working-directory: TBuild/tdesktop/Telegram

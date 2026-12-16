@@ -227,6 +227,8 @@ EOF
     # so the embedded debug info was doing nothing but costing memory.
     local dockerfile_dir="$REPO_ROOT/Telegram/build/docker/centos_env"
     (cd "$dockerfile_dir" && JOBS="$build_jobs" LTO= DEBUG= python3 gen_dockerfile.py > /tmp/operagram-centos_env.Dockerfile)
+    docker buildx build --builder "$builder_name" --target tdesktop_rust \
+        -f /tmp/operagram-centos_env.Dockerfile "$dockerfile_dir"
     docker buildx build --builder "$builder_name" --load \
         -t "$DOCKER_IMAGE_TAG" -f /tmp/operagram-centos_env.Dockerfile "$dockerfile_dir"
     rm -f /tmp/operagram-centos_env.Dockerfile
