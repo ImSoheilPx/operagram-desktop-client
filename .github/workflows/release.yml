@@ -1,0 +1,128 @@
+name: Build and release
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release tag
+        required: true
+        default: v0.1.0
+permissions:
+  contents: read
+concurrency:
+  group: release
+  cancel-in-progress: false
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      OPERAGRAM_BUILD: '0.1.0'
+      OPERAGRAM_BUILD_MONITOR: '0'
+      OPERAGRAM_BUILD_JOBS: '2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Validate version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "OPERAGRAM_BUILD=${VERSION#v}" >> "$GITHUB_ENV"
+      - name: Prepare runner
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android
+          sudo apt-get update
+          sudo apt-get install -y python3-jinja2
+      - uses: docker/setup-buildx-action@v3
+      - name: Build portable Linux client
+        run: bash scripts/build-linux.sh --docker --release --no-monitor
+      - name: Package Linux client
+        run: |
+          mkdir release
+          cp out-docker/Release/OperaGram release/OperaGram
+          bash package-deb-linux.sh release/OperaGram
+          cp operagram-desktop_*_amd64.deb release/OperaGram.deb
+          tar -czf release/OperaGram-linux-x64.tar.gz -C release OperaGram -C "$GITHUB_WORKSPACE" install-linux.sh LICENSE
+          file release/OperaGram
+          test -s release/OperaGram.deb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: release/*
+          if-no-files-found: error
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 360
+    env:
+      OPERAGRAM_BUILD: '0.1.0'
+      OPERAGRAM_BUILD_MONITOR: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          path: TBuild/tdesktop
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate version
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "OPERAGRAM_BUILD=${VERSION#v}" >> "$GITHUB_ENV"
+      - name: Install pinned Visual Studio toolchain
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'vs_buildtools.exe'
+          Invoke-WebRequest https://aka.ms/vs/18/stable/vs_buildtools.exe -OutFile $installer
+          $install = Start-Process $installer -WindowStyle Hidden -Wait -PassThru -ArgumentList '--quiet','--wait','--norestart','--nocache','--add','Microsoft.VisualStudio.Workload.VCTools','--add','Microsoft.VisualStudio.Component.VC.14.44.17.14.x86.x64','--add','Microsoft.VisualStudio.Component.VC.14.44.17.14.ATL','--includeRecommended'
+          if ($install.ExitCode -notin 0,3010) { throw "Visual Studio installation failed: $($install.ExitCode)" }
+      - uses: Eden-CI/msvc-dev-cmd@master
+        with:
+          arch: x64
+          sdk: 10.0.26100.0
+          toolset: '14.44'
+      - name: Prepare dependencies
+        shell: cmd
+        working-directory: TBuild/tdesktop
+        run: Telegram\build\prepare\win.bat skip-debug silent
+      - name: Configure and build
+        shell: cmd
+        working-directory: TBuild/tdesktop/Telegram
+        run: |
+          call configure.bat x64 -D TDESKTOP_API_TEST=ON -D DESKTOP_APP_SPECIAL_TARGET=win64 -D DESKTOP_APP_DISABLE_AUTOUPDATE=OFF -D DESKTOP_APP_ENABLE_LTO=OFF -D OPERAGRAM_BUILD=%OPERAGRAM_BUILD%
+          if errorlevel 1 exit /b 1
+          cmake --build ..\out --config Release --target Telegram --parallel 2
+      - name: Package Windows client
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory release | Out-Null
+          Copy-Item TBuild/tdesktop/out/Release/OperaGram.exe release/OperaGram.exe
+          if ((Get-Item release/OperaGram.exe).Length -lt 1000000) { throw 'Invalid executable' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: release/*
+          if-no-files-found: error
+  publish:
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          cd release
+          sha256sum * > SHA256SUMS
+          gh release create "$VERSION" ./* --target "$COMMIT" --title "OperaGram $VERSION" --notes 'Initial OperaGram Desktop release for Windows and Linux. Available servers are Telegram and OperaGram.'
