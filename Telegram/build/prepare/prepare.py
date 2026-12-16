@@ -2071,7 +2071,7 @@ version: 2
 """)
 
 stage('wallet-engine', """
-version: 2
+version: 3
 depends:patches/wallet-engine.patch
 win:
     SET "GIT_LFS_SKIP_SMUDGE=1"
@@ -2082,6 +2082,10 @@ win_mac:
     cd wallet-engine
     git checkout """ + walletEngineRevision + """
     git apply ../patches/wallet-engine.patch
+win:
+    python "%PREPARE_DIR%/../docker/centos_env/fix-wallet-serde.py"
+mac:
+    python3 "$PREPARE_DIR/../docker/centos_env/fix-wallet-serde.py"
 """)
 
 # Every Rust library is built into one archive. A Rust staticlib carries its

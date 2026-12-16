@@ -90,10 +90,17 @@ jobs:
           arch: x64
           sdk: 10.0.26100.0
           toolset: '14.44'
+      - name: Set dependency search path
+        shell: pwsh
+        run: |
+          $pc = Join-Path $env:GITHUB_WORKSPACE 'TBuild/Libraries/win64/local/lib/pkgconfig'
+          $posix = '/' + $pc.Substring(0, 1).ToLower() + $pc.Substring(2).Replace('\', '/')
+          "PKG_CONFIG_PATH=$posix" >> $env:GITHUB_ENV
       - name: Prepare dependencies
         shell: cmd
         working-directory: TBuild/tdesktop
-        run: Telegram\build\prepare\win.bat silent
+        run: |
+          call Telegram\build\prepare\win.bat silent
       - name: Configure and build
         shell: cmd
         working-directory: TBuild/tdesktop/Telegram
