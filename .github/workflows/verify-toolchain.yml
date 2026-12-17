@@ -1,0 +1,29 @@
+name: Verify Linux toolchain
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y python3-jinja2
+      - name: Generate build environment
+        working-directory: Telegram/build/docker/centos_env
+        run: JOBS=2 LTO= DEBUG= python3 gen_dockerfile.py > "$RUNNER_TEMP/operagram.Dockerfile"
+      - name: Inspect Python XML dependencies
+        run: |
+          docker build --target builder -t operagram-toolchain -f "$RUNNER_TEMP/operagram.Dockerfile" Telegram/build/docker/centos_env
+          docker run --rm operagram-toolchain bash -c '
+            for python in /usr/bin/python3.11 /usr/bin/python3.12; do
+              [ -x "$python" ] || continue
+              echo "=== $python with compiler library path ==="
+              "$python" -c "import xml.etree.ElementTree as E; print(E.fromstring(\"<release/>\").tag)" || true
+              module=$(find /usr/lib64 -path "*/$(basename "$python")/lib-dynload/pyexpat*.so" | head -1)
+              test -z "$module" || ldd "$module"
+              echo "=== $python with system library path ==="
+              env -u LD_LIBRARY_PATH "$python" -c "import xml.etree.ElementTree as E; print(E.fromstring(\"<release/>\").tag)"
+              test -z "$module" || env -u LD_LIBRARY_PATH ldd "$module"
+            done'
