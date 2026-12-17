@@ -25,6 +25,7 @@ jobs:
       OPERAGRAM_BUILD: '0.1.0'
       OPERAGRAM_BUILD_MONITOR: '0'
       OPERAGRAM_BUILD_JOBS: '2'
+      DOCKER_BUILD_RECORD_UPLOAD: 'false'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -41,6 +42,32 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y python3-jinja2
       - uses: docker/setup-buildx-action@v3
+        with:
+          buildkitd-config-inline: |
+            [worker.oci]
+              max-parallelism = 1
+      - name: Generate portable build environment
+        working-directory: Telegram/build/docker/centos_env
+        run: JOBS="$OPERAGRAM_BUILD_JOBS" LTO= DEBUG= python3 gen_dockerfile.py > "$RUNNER_TEMP/operagram.Dockerfile"
+      - name: Check and cache Rust dependencies
+        uses: docker/build-push-action@v6
+        with:
+          context: Telegram/build/docker/centos_env
+          file: ${{ runner.temp }}/operagram.Dockerfile
+          target: tdesktop_rust
+          cache-from: type=gha,scope=operagram-linux-rust
+          cache-to: type=gha,scope=operagram-linux-rust,mode=max,ignore-error=true
+      - name: Build and cache portable dependencies
+        uses: docker/build-push-action@v6
+        with:
+          context: Telegram/build/docker/centos_env
+          file: ${{ runner.temp }}/operagram.Dockerfile
+          load: true
+          tags: tdesktop:centos_env
+          cache-from: |
+            type=gha,scope=operagram-linux-rust
+            type=gha,scope=operagram-linux-deps
+          cache-to: type=gha,scope=operagram-linux-deps,mode=max,ignore-error=true
       - name: Build portable Linux client
         run: bash scripts/build-linux.sh --docker --release --no-monitor
       - name: Package Linux client
@@ -68,6 +95,18 @@ jobs:
         with:
           submodules: recursive
           path: TBuild/tdesktop
+      - name: Use a short physical build root
+        shell: pwsh
+        run: |
+          $buildRoot = 'D:\og'
+          if (Test-Path -LiteralPath $buildRoot) { throw 'Build root already exists' }
+          New-Item -ItemType Directory -Path $buildRoot | Out-Null
+          robocopy "$env:GITHUB_WORKSPACE/TBuild" $buildRoot /E /COPY:DAT /R:2 /W:1 /NFL /NDL /NJH /NJS
+          if ($LASTEXITCODE -ge 8) { throw 'Failed to prepare short build root' }
+          $global:LASTEXITCODE = 0
+          $qtObject = Join-Path $buildRoot 'Libraries/win64/qt_6.11.2/qtbase/src/platformsupport/devicediscovery/CMakeFiles/DeviceDiscoverySupportPrivate.dir/RelWithDebInfo/8313b4b9d8d1f720d92601717c5b61b0/mocs_compilation_RelWithDebInfo.cpp.obj'
+          if ($qtObject.Length -ge 250) { throw "Qt object path is too long: $($qtObject.Length)" }
+          Write-Host "Qt object path length: $($qtObject.Length)"
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -93,22 +132,22 @@ jobs:
       - name: Set dependency search path
         shell: pwsh
         run: |
-          $pc = Join-Path $env:GITHUB_WORKSPACE 'TBuild/Libraries/win64/local/lib/pkgconfig'
+          $pc = 'D:/og/Libraries/win64/local/lib/pkgconfig'
           $posix = '/' + $pc.Substring(0, 1).ToLower() + $pc.Substring(2).Replace('\', '/')
           "PKG_CONFIG_PATH=$posix" >> $env:GITHUB_ENV
       - uses: actions/cache/restore@v4
         id: dependencies
         with:
           path: |
-            TBuild/Libraries
-            TBuild/ThirdParty
-          key: desktop-deps-${{ runner.os }}-${{ hashFiles('TBuild/tdesktop/Telegram/build/prepare/**') }}-${{ github.run_id }}
+            D:/og/Libraries
+            D:/og/ThirdParty
+          key: desktop-short-v2-${{ runner.os }}-${{ hashFiles('TBuild/tdesktop/Telegram/build/prepare/**') }}-${{ github.run_id }}
           restore-keys: |
-            desktop-deps-${{ runner.os }}-${{ hashFiles('TBuild/tdesktop/Telegram/build/prepare/**') }}-
-            desktop-deps-${{ runner.os }}-
+            desktop-short-v2-${{ runner.os }}-${{ hashFiles('TBuild/tdesktop/Telegram/build/prepare/**') }}-
+            desktop-short-v2-${{ runner.os }}-
       - name: Prepare dependencies
         shell: cmd
-        working-directory: TBuild/tdesktop
+        working-directory: D:/og/tdesktop
         run: |
           call Telegram\build\prepare\win.bat silent
       - uses: actions/cache/save@v4
@@ -116,12 +155,12 @@ jobs:
         continue-on-error: true
         with:
           path: |
-            TBuild/Libraries
-            TBuild/ThirdParty
+            D:/og/Libraries
+            D:/og/ThirdParty
           key: ${{ steps.dependencies.outputs.cache-primary-key }}
       - name: Configure and build
         shell: cmd
-        working-directory: TBuild/tdesktop/Telegram
+        working-directory: D:/og/tdesktop/Telegram
         run: |
           call configure.bat x64 -D TDESKTOP_API_TEST=ON -D DESKTOP_APP_SPECIAL_TARGET=win64 -D DESKTOP_APP_DISABLE_AUTOUPDATE=OFF -D DESKTOP_APP_ENABLE_LTO=OFF -D OPERAGRAM_BUILD=%OPERAGRAM_BUILD%
           if errorlevel 1 exit /b 1
@@ -130,7 +169,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory release | Out-Null
-          Copy-Item TBuild/tdesktop/out/Release/OperaGram.exe release/OperaGram.exe
+          Copy-Item D:/og/tdesktop/out/Release/OperaGram.exe release/OperaGram.exe
           if ((Get-Item release/OperaGram.exe).Length -lt 1000000) { throw 'Invalid executable' }
       - uses: actions/upload-artifact@v4
         with:

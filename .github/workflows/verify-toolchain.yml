@@ -1,4 +1,4 @@
-name: Verify Linux toolchain
+name: Verify desktop toolchains
 on:
   workflow_dispatch:
 permissions:
@@ -13,17 +13,31 @@ jobs:
       - name: Generate build environment
         working-directory: Telegram/build/docker/centos_env
         run: JOBS=2 LTO= DEBUG= python3 gen_dockerfile.py > "$RUNNER_TEMP/operagram.Dockerfile"
-      - name: Inspect Python XML dependencies
+      - name: Verify the selected Python and AppStream generator
         run: |
           docker build --target builder -t operagram-toolchain -f "$RUNNER_TEMP/operagram.Dockerfile" Telegram/build/docker/centos_env
-          docker run --rm operagram-toolchain bash -c '
-            for python in /usr/bin/python3.11 /usr/bin/python3.12; do
-              [ -x "$python" ] || continue
-              echo "=== $python with compiler library path ==="
-              "$python" -c "import xml.etree.ElementTree as E; print(E.fromstring(\"<release/>\").tag)" || true
-              module=$(find /usr/lib64 -path "*/$(basename "$python")/lib-dynload/pyexpat*.so" | head -1)
-              test -z "$module" || ldd "$module"
-              echo "=== $python with system library path ==="
-              env -u LD_LIBRARY_PATH "$python" -c "import xml.etree.ElementTree as E; print(E.fromstring(\"<release/>\").tag)"
-              test -z "$module" || env -u LD_LIBRARY_PATH ldd "$module"
-            done'
+          docker run --rm -v "$PWD:/source:ro" operagram-toolchain bash -euo pipefail -c '
+            /usr/bin/python3.11 -c "import xml.etree.ElementTree as E; assert E.fromstring(\"<release/>\").tag == \"release\""
+            printf "<component><id>org.operagram.desktop</id></component>" > /tmp/metadata.xml
+            /usr/bin/python3.11 /source/Telegram/build/changelog2appstream.py -c /source/changelog.txt -m /tmp/metadata.xml -n 10
+            grep -q "<releases>" /tmp/metadata.xml
+            grep -q "Python3_EXECUTABLE=" /source/Telegram/build/docker/centos_env/build.sh'
+  windows-path:
+    runs-on: windows-2025
+    steps:
+      - uses: Eden-CI/msvc-dev-cmd@master
+        with:
+          arch: x64
+      - name: Compile at the deepest Qt object path
+        shell: pwsh
+        run: |
+          $root = 'D:/og/Libraries/win64/qt_6.11.2'
+          $relative = 'qtbase/src/platformsupport/devicediscovery/CMakeFiles/DeviceDiscoverySupportPrivate.dir/RelWithDebInfo/8313b4b9d8d1f720d92601717c5b61b0/mocs_compilation_RelWithDebInfo.cpp.obj'
+          $object = Join-Path $root $relative
+          if ($object.Length -ge 250) { throw 'Qt output exceeds the path budget' }
+          New-Item -ItemType Directory -Force -Path (Split-Path $object) | Out-Null
+          $source = Join-Path $env:RUNNER_TEMP 'path-check.cpp'
+          Set-Content -LiteralPath $source -Value 'int path_check() { return 0; }' -Encoding utf8
+          & cl.exe /nologo /c $source "/Fo$object"
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $object)) { throw 'Compiler path check failed' }
+          Write-Host "Compiled successfully at $($object.Length) characters"
