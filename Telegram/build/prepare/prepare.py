@@ -188,7 +188,11 @@ envForThirdPartyKey = hashlib.sha1(envForThirdPartyKeyString.encode('utf-8')).he
 modifiedEnv = os.environ.copy()
 if mac and macRelease:
     modifiedEnv.pop('TOOLCHAINS', None)
-    modifiedEnv['PREPARE_DIR'] = scriptPath
+# The wallet-engine stage runs fix-wallet-serde.py from this directory on
+# every platform. PREPARE_DIR used to be seeded only for macOS release
+# builds, so the Windows invocation expanded %PREPARE_DIR% empty and python
+# looked for the script at the drive root (D:\docker\centos_env\...).
+modifiedEnv['PREPARE_DIR'] = scriptPath
 for key in environment:
     modifiedEnv[key] = environment[key]
 if win and 'NoDefaultCurrentDirectoryInExePath' in modifiedEnv:
