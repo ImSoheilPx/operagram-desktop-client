@@ -3097,6 +3097,15 @@ if (NOT DESKTOP_APP_DISABLE_AUTOUPDATE AND NOT build_macstore AND NOT build_wins
 
         target_include_directories(Packer PRIVATE ${src_loc})
 
+        # packer.cpp includes DesktopPrivate/packer_private.h (a separate
+        # private repository that this fork does not carry) unless
+        # PACKER_DISABLE_PRIVATE is defined; V2 packing needs no private keys
+        # and the empty stubs fail the v1 path cleanly instead of signing
+        # with a wrong key.
+        if (NOT EXISTS "${CMAKE_SOURCE_DIR}/../DesktopPrivate/packer_private.h")
+            target_compile_definitions(Packer PRIVATE PACKER_DISABLE_PRIVATE)
+        endif()
+
         target_link_libraries(Packer
         PRIVATE
             desktop-app::external_qt
