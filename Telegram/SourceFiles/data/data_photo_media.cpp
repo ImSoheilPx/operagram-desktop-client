@@ -11,6 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_session.h"
 #include "history/history.h"
 #include "history/history_item.h"
+#include "main/main_app_config.h"
 #include "main/main_session.h"
 #include "main/main_session_settings.h"
 #include "platform/platform_file_utilities.h"
@@ -168,6 +169,25 @@ void PhotoMedia::automaticLoad(
 		const HistoryItem *item) {
 	if (item) {
 		automaticLoad(origin, item->history()->peer);
+	}
+}
+
+void PhotoMedia::automaticLoadPreview(FileOrigin origin, const HistoryItem *item) {
+	if (!_owner->session().appConfig().get<bool>(u"operagram"_q, false)) {
+		automaticLoad(origin, item);
+		return;
+	}
+	if (!item || loaded() || _owner->cancelled()) {
+		return;
+	}
+	// Load a real preview only when one exists. PhotoData resolves missing
+	// sizes to larger files, which would turn a preview into a full download.
+	if (_owner->inlineThumbnailBytes().isEmpty()) {
+		if (_owner->hasExact(PhotoSize::Small)) {
+			wanted(PhotoSize::Small, origin);
+		} else if (_owner->hasExact(PhotoSize::Thumbnail)) {
+			wanted(PhotoSize::Thumbnail, origin);
+		}
 	}
 }
 

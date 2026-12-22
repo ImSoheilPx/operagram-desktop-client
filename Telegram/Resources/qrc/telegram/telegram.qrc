@@ -60,7 +60,7 @@
     <file alias="icons/premium/superscript.svg">../../icons/premium/superscript.svg</file>
     <file alias="icons/premium/bold.svg">../../icons/premium/bold.svg</file>
     <file alias="icons/premium/code.svg">../../icons/premium/code.svg</file>
-    <file alias="icons/tray/monochrome.svg">../../OperaGram/icons/plane_white.svg</file>
+    <file alias="icons/tray/monochrome.svg">../../OperaGram/icons/operagram_notification.svg</file>
     <file alias="icons/tray/monochrome_attention.svg">../../OperaGram/icons/tray_monochrome_attention.svg</file>
     <file alias="icons/tray/monochrome_mute.svg">../../OperaGram/icons/tray_monochrome_mute.svg</file>
     <file alias="topic_icons/blue.svg">../../art/topic_icons/blue.svg</file>

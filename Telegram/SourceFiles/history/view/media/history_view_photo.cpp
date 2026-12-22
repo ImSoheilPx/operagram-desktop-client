@@ -283,6 +283,7 @@ void Photo::dataMediaCreated() const {
 	Expects(_dataMedia != nullptr);
 
 	if (_data->inlineThumbnailBytes().isEmpty()
+		&& _data->hasExact(PhotoSize::Small)
 		&& !_dataMedia->image(PhotoSize::Large)
 		&& !_dataMedia->image(PhotoSize::Thumbnail)
 		&& !_data->extendedMediaPreview()) {
@@ -440,7 +441,7 @@ void Photo::draw(Painter &p, const PaintContext &context) const {
 	}
 
 	ensureDataMediaCreated();
-	_dataMedia->automaticLoad(_realParent->fullId(), _parent->data());
+	_dataMedia->automaticLoadPreview(_realParent->fullId(), _parent->data());
 	const auto st = context.st;
 	const auto sti = context.imageStyle();
 	const auto preview = _data->extendedMediaPreview();
@@ -922,7 +923,7 @@ void Photo::drawGrouped(
 		not_null<uint64*> cacheKey,
 		not_null<QPixmap*> cache) const {
 	ensureDataMediaCreated();
-	_dataMedia->automaticLoad(_realParent->fullId(), _parent->data());
+	_dataMedia->automaticLoadPreview(_realParent->fullId(), _parent->data());
 
 	const auto st = context.st;
 	const auto sti = context.imageStyle();

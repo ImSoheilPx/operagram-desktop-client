@@ -5,7 +5,7 @@ on:
       version:
         description: Release tag
         required: true
-        default: v0.1.0
+        default: v0.1.1
       linux_run:
         description: Optional previous Linux run to reuse without source changes
         required: false
