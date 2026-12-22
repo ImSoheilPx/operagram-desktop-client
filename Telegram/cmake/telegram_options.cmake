@@ -131,6 +131,10 @@ endif()
 target_compile_definitions(Telegram
 PRIVATE
     OPERAGRAM_BUILD=${operagram_build_code}
+    OPERAGRAM_VERSION_MAJOR=${operagram_build_major}
+    OPERAGRAM_VERSION_MINOR=${operagram_build_minor}
+    OPERAGRAM_VERSION_PATCH=${operagram_build_patch}
+    OPERAGRAM_VERSION_STRING="${OPERAGRAM_BUILD}.0"
     TDESKTOP_UPDATE_CHANNEL=${tdesktop_update_channel_value}
     TDESKTOP_CANARY_COUNTER=${TDESKTOP_CANARY_COUNTER}
     TDESKTOP_CANARY_PRIVATE_CHANNEL_ID=${TDESKTOP_CANARY_PRIVATE_CHANNEL_ID}

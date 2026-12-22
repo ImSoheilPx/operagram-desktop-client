@@ -403,7 +403,7 @@ MainMenu::MainMenu(
 
 	_telegram->setMarkedText(tr::link(
 		Branding::AppName.utf16(),
-		u"https://desktop.telegram.org"_q));
+		Branding::DesktopWebsite.utf16()));
 	_telegram->setLinksTrusted();
 	// The canary version is too long for the "Version {version}" form.
 	_version->setMarkedText(

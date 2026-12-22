@@ -4253,10 +4253,8 @@ void WalletBusyBox(
 	result.fill(Qt::white);
 	auto p = QPainter(&result);
 	auto hq = PainterHighQualityEnabler(p);
-	auto svg = QSvgRenderer(
-		Ui::Earn::CurrencySvgTwoTone(st::activeButtonBg->c));
 	const auto skip = (side - markSide) / 2;
-	svg.render(&p, QRectF(skip, skip, markSide, markSide));
+	p.drawImage(QRectF(skip, skip, markSide, markSide), QImage(u":/gui/art/logo_qr_big.png"_q));
 	return result;
 }
 

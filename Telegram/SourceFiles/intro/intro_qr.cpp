@@ -182,6 +182,8 @@ namespace {
 			(result->height() - st::introQrCenterSize) / 2,
 			st::introQrCenterSize,
 			st::introQrCenterSize);
+		p.setBrush(Qt::white);
+		p.drawRoundedRect(rect, rect.width() / 5., rect.height() / 5.);
 		p.drawImage(rect, state->center);
 		if (!anim::Disabled() && state->waiting.animating()) {
 			auto hq = PainterHighQualityEnabler(p);

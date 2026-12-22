@@ -15,6 +15,7 @@ constexpr auto AppName = "OperaGram Desktop"_cs;
 constexpr auto ShortAppName = "OperaGram"_cs;
 constexpr auto ApplicationName = "OperagramDesktop"_cs;
 constexpr auto CompanyName = "OperaGram"_cs;
+constexpr auto DesktopWebsite = "https://github.com/ImSoheilPx/operagram-desktop-client"_cs;
 
 #ifdef _DEBUG
 constexpr auto WindowsIconPath = "Resources/OperaGram/art/icon256_debug.ico"_cs;

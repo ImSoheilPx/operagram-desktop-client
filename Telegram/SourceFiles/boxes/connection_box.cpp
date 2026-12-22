@@ -174,10 +174,6 @@ struct TopButtonMenuState {
 	return domain + queryPath;
 }
 
-[[nodiscard]] QColor ProxyQrActiveColor() {
-	return QColor(0x40, 0xA7, 0xE3);
-}
-
 [[nodiscard]] QImage ProxyQr(const Qr::Data &data, int pixel, int max = 0) {
 	Expects(data.size > 0);
 
@@ -204,10 +200,10 @@ struct TopButtonMenuState {
 	{
 		auto p = QPainter(&result);
 		auto hq = PainterHighQualityEnabler(p);
-		p.setBrush(ProxyQrActiveColor());
+		p.setBrush(Qt::white);
 		p.setPen(Qt::NoPen);
 		p.drawEllipse(QRect(QPoint(), size));
-		st::introQrPlane.paintInCenter(p, QRect(QPoint(), size));
+		p.drawImage(QRect(QPoint(), size), QImage(u":/gui/art/logo_qr_big.png"_q));
 	}
 	return result;
 }

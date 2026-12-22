@@ -5,7 +5,7 @@ on:
       version:
         description: Release tag
         required: true
-        default: v0.1.1
+        default: v0.1.2
       linux_run:
         description: Optional previous Linux run to reuse without source changes
         required: false
@@ -174,6 +174,11 @@ jobs:
           New-Item -ItemType Directory release | Out-Null
           Copy-Item D:/og/tdesktop/out/Release/OperaGram.exe release/OperaGram.exe
           if ((Get-Item release/OperaGram.exe).Length -lt 1000000) { throw 'Invalid executable' }
+          $expected = "$env:OPERAGRAM_BUILD.0"
+          $version = (Get-Item release/OperaGram.exe).VersionInfo
+          if ($version.FileVersion -ne $expected -or $version.ProductVersion -ne $expected) {
+            throw "Unexpected Windows resource version $($version.FileVersion) / $($version.ProductVersion)"
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: windows
@@ -228,4 +233,4 @@ jobs:
         run: |
           cd release
           sha256sum * > SHA256SUMS
-          gh release create "$VERSION" ./* --target "$COMMIT" --title "OperaGram $VERSION" --notes 'Initial OperaGram Desktop release for Windows and Linux. Available servers are Telegram and OperaGram.'
+          gh release create "$VERSION" ./* --target "$COMMIT" --title "OperaGram $VERSION" --notes 'Improve GitHub update checks, Windows file version metadata, branded QR codes, and OperaGram links.'

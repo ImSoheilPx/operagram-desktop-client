@@ -235,12 +235,15 @@ public:
 	~GithubChecker();
 
 private:
+	void requestFeed(const QUrl &url);
+	void retryFeed();
 	void gotResponse();
 	void gotFailure(QNetworkReply::NetworkError e);
 	void clearSentRequest();
 
 	std::unique_ptr<QNetworkAccessManager> _manager;
 	QNetworkReply *_reply = nullptr;
+	bool _retried = false;
 
 };
 
@@ -936,6 +939,10 @@ void GithubChecker::start() {
 		fail();
 		return;
 	}
+	requestFeed(url);
+}
+
+void GithubChecker::requestFeed(const QUrl &url) {
 	DEBUG_LOG(("Update Info: requesting release feed from '%1'."
 		).arg(url.toString()));
 
@@ -944,6 +951,7 @@ void GithubChecker::start() {
 	// shape to the Accept header.
 	request.setRawHeader("User-Agent", "OperaGram-Updater");
 	request.setRawHeader("Accept", "application/vnd.github+json");
+	request.setTransferTimeout(10000);
 	request.setAttribute(
 		QNetworkRequest::RedirectPolicyAttribute,
 		QNetworkRequest::NoLessSafeRedirectPolicy);
@@ -953,13 +961,23 @@ void GithubChecker::start() {
 	_reply->connect(_reply, &QNetworkReply::finished, [=] {
 		gotResponse();
 	});
-	_reply->connect(_reply, &QNetworkReply::errorOccurred, [=](auto e) {
-		gotFailure(e);
-	});
+}
+
+void GithubChecker::retryFeed() {
+	if (_retried || Operagram::Updater::UsingTestFeed()) {
+		fail();
+		return;
+	}
+	_retried = true;
+	requestFeed(QUrl(u"https://operagram.nightwolf.shop/_public/desktop-release"_q));
 }
 
 void GithubChecker::gotResponse() {
 	if (!_reply) {
+		return;
+	}
+	if (_reply->error() != QNetworkReply::NoError) {
+		gotFailure(_reply->error());
 		return;
 	}
 	cSetLastUpdateCheck(base::unixtime::now());
@@ -970,7 +988,7 @@ void GithubChecker::gotResponse() {
 	const auto release = Operagram::Updater::ParseFeed(response, &error);
 	if (!release) {
 		LOG(("Update Error: %1").arg(error));
-		fail();
+		retryFeed();
 		return;
 	} else if (release->build <= Operagram::Updater::RunningBuild()) {
 		DEBUG_LOG(("Update Info: %1 is not newer than build %2."
@@ -990,10 +1008,8 @@ void GithubChecker::gotResponse() {
 
 void GithubChecker::gotFailure(QNetworkReply::NetworkError e) {
 	LOG(("Update Error: could not get the release feed %1").arg(e));
-	if (const auto reply = base::take(_reply)) {
-		reply->deleteLater();
-	}
-	fail();
+	clearSentRequest();
+	retryFeed();
 }
 
 void GithubChecker::clearSentRequest() {

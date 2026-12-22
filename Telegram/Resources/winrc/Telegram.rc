@@ -48,8 +48,8 @@ IDI_ICON1               ICON                    "..\\OperaGram\\art\\icon256.ico
 //
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 7,4,1,0
- PRODUCTVERSION 7,4,1,0
+ FILEVERSION OPERAGRAM_VERSION_MAJOR,OPERAGRAM_VERSION_MINOR,OPERAGRAM_VERSION_PATCH,0
+ PRODUCTVERSION OPERAGRAM_VERSION_MAJOR,OPERAGRAM_VERSION_MINOR,OPERAGRAM_VERSION_PATCH,0
  FILEFLAGSMASK 0x3fL
 #ifdef _DEBUG
  FILEFLAGS 0x1L
@@ -67,10 +67,10 @@ BEGIN
             // NOTE: These values should match Branding::CompanyName and Branding::AppName in core/branding.h
             VALUE "CompanyName", "OperaGram"
             VALUE "FileDescription", "OperaGram Desktop"
-            VALUE "FileVersion", "7.4.1.0"
+            VALUE "FileVersion", OPERAGRAM_VERSION_STRING
             VALUE "LegalCopyright", "Copyright (C) 2014-2026"
             VALUE "ProductName", "OperaGram Desktop"
-            VALUE "ProductVersion", "7.4.1.0"
+            VALUE "ProductVersion", OPERAGRAM_VERSION_STRING
         END
     END
     BLOCK "VarFileInfo"

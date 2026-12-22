@@ -26,7 +26,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_widgets.h"
 
 #include <QtGui/QPainter>
-#include <QtSvg/QSvgRenderer>
 
 #include <rpl/flatten_latest.h>
 #include <rpl/map.h>
@@ -57,12 +56,9 @@ namespace {
 	p.setBrush(Qt::white);
 	const auto radius = side / 5.;
 	p.drawRoundedRect(0, 0, side, side, radius, radius);
-	auto svg = QSvgRenderer(u":/gui/passkey_qr_center.svg"_q);
-	if (svg.isValid()) {
-		const auto target = (side * 94) / 100;
-		const auto shift = (side - target) / 2.;
-		svg.render(&p, QRectF(shift, shift, target, target));
-	}
+	const auto target = (side * 94) / 100;
+	const auto shift = (side - target) / 2.;
+	p.drawImage(QRectF(shift, shift, target, target), QImage(u":/gui/art/logo_qr_big.png"_q));
 	return result;
 }
 

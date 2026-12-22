@@ -270,11 +270,8 @@ std::optional<Release> ParseFeed(const QByteArray &json, QString *error) {
 		result.assetSize = qint64(asset.value(u"size"_q).toDouble());
 
 		const auto digest = asset.value(u"digest"_q).toString();
-		if (digest.startsWith(u"sha256:"_q)) {
-			const auto hex = digest.mid(7).toLatin1();
-			if (hex.size() == 64) {
-				result.sha256 = QByteArray::fromHex(hex);
-			}
+		if (QRegularExpression(u"^sha256:[0-9a-fA-F]{64}$"_q).match(digest).hasMatch()) {
+			result.sha256 = QByteArray::fromHex(digest.mid(7).toLatin1());
 		}
 		break;
 	}
@@ -285,6 +282,8 @@ std::optional<Release> ParseFeed(const QByteArray &json, QString *error) {
 		return fail(u"bad asset url"_q);
 	} else if (result.assetSize <= 0) {
 		return fail(u"bad asset size"_q);
+	} else if (result.sha256.isEmpty() && !UsingTestFeed()) {
+		return fail(u"missing or invalid release asset SHA-256"_q);
 	}
 	return result;
 }

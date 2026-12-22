@@ -19,7 +19,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_boxes.h"
 #include "styles/style_layers.h"
 
-#include <QtSvg/QSvgRenderer>
 
 namespace Ui {
 namespace {
@@ -436,16 +435,10 @@ struct BackgroundRequest {
 }
 
 [[nodiscard]] QImage PreparePlane(int side, int ratio) {
-	auto result = QImage(
+	auto result = QImage(Branding::LogoPath.utf16()).scaled(
 		QSize(side, side) * ratio,
-		QImage::Format_ARGB32_Premultiplied);
-	result.fill(Qt::transparent);
-	{
-		auto p = QPainter(&result);
-		auto hq = PainterHighQualityEnabler(p);
-		auto svg = QSvgRenderer(Branding::PlaneWhitePath.utf16());
-		svg.render(&p, QRectF(QPointF(), QSizeF(result.size())));
-	}
+		Qt::KeepAspectRatio,
+		Qt::SmoothTransformation);
 	result.setDevicePixelRatio(ratio);
 	return result;
 }
