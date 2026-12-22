@@ -668,17 +668,23 @@ void Photo::validateImageCache(
 	const auto scaled = ScaledInstantViewMediaSize(
 		outer,
 		HostedInstantViewMediaPixelScale(_parent));
-	const auto blurredValue = large ? 0 : 1;
+	const auto previewLevel = large
+		? 0
+		: (_dataMedia->thumbnailInline()
+			|| _dataMedia->image(PhotoSize::Thumbnail)
+			|| _dataMedia->image(PhotoSize::Small))
+		? 1
+		: 2;
 	if (_imageCache.size() == (scaled * ratio)
 		&& _imageCacheRounding == rounding
-		&& _imageCacheBlurred == blurredValue) {
+		&& _imageCacheBlurred == previewLevel) {
 		return;
 	}
 	_imageCache = Images::Round(
 		prepareImageCache(scaled),
 		MediaRoundingMask(rounding));
 	_imageCacheRounding = rounding;
-	_imageCacheBlurred = blurredValue;
+	_imageCacheBlurred = previewLevel;
 }
 
 void Photo::validateSpoilerImageCache(

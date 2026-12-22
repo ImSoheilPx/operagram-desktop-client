@@ -173,7 +173,7 @@ private:
 	const uint32 _sensitiveSpoiler : 1 = 0;
 	const uint32 _ttlCover : 1 = 0;
 	mutable uint32 _imageCacheForum : 1 = 0;
-	mutable uint32 _imageCacheBlurred : 1 = 0;
+	mutable uint32 _imageCacheBlurred : 2 = 0;
 	mutable uint32 _pollingStory : 1 = 0;
 	mutable std::unique_ptr<Enlarge> _enlarge;
 
