@@ -268,7 +268,7 @@ void ServerRow::updateLayout() {
 }
 
 void ServerRow::paintEvent(QPaintEvent *e) {
-	auto p = Painter(this);
+	auto p = QPainter(this);
 	p.setClipRect(e->rect());
 	PainterHighQualityEnabler hq(p);
 
@@ -329,7 +329,15 @@ ServerSelectWidget::ServerSelectWidget(
 	this,
 	rpl::single(tr::lng_operagram_server_add(tr::now)),
 	st::introServerAddButton)
-, _statusTimer([=] { rebuildList(); }) {
+, _statusTimer([=] {
+	// OperaGram: no online probes while the picker is not on screen
+	// (another intro step, window in tray); activate() probes at once
+	// when the picker comes back.
+	if (!isVisible()) {
+		return;
+	}
+	rebuildList();
+}) {
 	// Use empty strings so Step's built-in title/description are invisible
 	setTitleText(rpl::single(QString()));
 	setDescriptionText(TextWithEntities());
@@ -377,6 +385,9 @@ ServerSelectWidget::ServerSelectWidget(
 	// than only after leaving and re-entering this screen.
 	Operagram::CustomServersChanges(
 	) | rpl::on_next([=] {
+		if (!isVisible()) {
+			return; // OperaGram: activate() rebuilds (and probes) on return.
+		}
 		rebuildList();
 	}, lifetime());
 }

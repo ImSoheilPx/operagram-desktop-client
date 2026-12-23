@@ -137,6 +137,15 @@ private:
 [[nodiscard]] bool IsLegacy4DefaultWallPaper(const WallPaper &paper);
 [[nodiscard]] WallPaper DefaultWallPaper();
 [[nodiscard]] bool IsDefaultWallPaper(const WallPaper &paper);
+
+// OperaGram: both built-in defaults are bundled. The active account's server
+// picks which one pickers, galleries, previews and "default" use: Telegram's
+// stock one on official Telegram, the OperaGram grid on self-hosted servers.
+// Set by Window::Theme::ChatBackground when the active account changes.
+[[nodiscard]] bool OperagramGridDefault();
+void SetOperagramGridDefault(bool grid);
+[[nodiscard]] QString DefaultWallPaperPatternPath();
+[[nodiscard]] QString DefaultWallPaperThumbnailPath();
 [[nodiscard]] bool IsCloudWallPaper(const WallPaper &paper);
 
 [[nodiscard]] QImage GenerateDitheredGradient(const WallPaper &paper);

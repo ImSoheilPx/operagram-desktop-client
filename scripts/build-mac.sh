@@ -24,7 +24,7 @@
 #   scripts/build-mac.sh --no-monitor       # no live LAN page
 #
 # Env:
-#   OPERAGRAM_BUILD        Release number, N or N.M as in tag ON / ON.M (default 0 = dev build)
+#   OPERAGRAM_BUILD        Release number, major.minor.patch as in tag vMAJOR.MINOR.PATCH (default 0 = dev build)
 #   OPERAGRAM_BUILD_JOBS   Parallel compile jobs (default: all cores)
 #   OPERAGRAM_BUILD_MONITOR_PORT  Port of the live build page (default 8090)
 #
@@ -67,9 +67,9 @@ done
 
 [ "$(uname -s)" = "Darwin" ] || fail "This script builds the macOS app; run it on a Mac."
 
-OPERAGRAM_BUILD="${OPERAGRAM_BUILD:-0}"
-if ! [[ "$OPERAGRAM_BUILD" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
-    fail "OPERAGRAM_BUILD must be N or N.M (for example 10 or 10.1), got '$OPERAGRAM_BUILD'."
+OPERAGRAM_BUILD="${OPERAGRAM_BUILD:-0.0.0}"
+if ! [[ "$OPERAGRAM_BUILD" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    fail "OPERAGRAM_BUILD must be major.minor.patch (for example 0.1.3), got '$OPERAGRAM_BUILD'."
 fi
 
 oprag_build_log_start mac "OperaGram · macOS build" \
@@ -89,7 +89,7 @@ for tool in git cmake ninja python3 pkg-config; do
 done
 JOBS="${OPERAGRAM_BUILD_JOBS:-$(sysctl -n hw.ncpu)}"
 ok "$(xcodebuild -version | head -1), $(sw_vers -productName) $(sw_vers -productVersion), $JOBS jobs"
-echo "Release number: $OPERAGRAM_BUILD $([ "$OPERAGRAM_BUILD" = "0" ] && echo '(local dev build)' || echo "(tag O$OPERAGRAM_BUILD)")"
+echo "Release number: $OPERAGRAM_BUILD $([ "$OPERAGRAM_BUILD" = "0.0.0" ] && echo '(local dev build)' || echo "(tag v$OPERAGRAM_BUILD)")"
 
 # API credentials: never fall back to Telegram's public test pair for a
 # release - that shipped-by-accident risk is why this is a hard error.
@@ -99,7 +99,7 @@ if [ -f "$CREDS" ]; then
     source "$CREDS"
 fi
 if [ -z "${TDESKTOP_API_ID:-}" ] || [ -z "${TDESKTOP_API_HASH:-}" ]; then
-    if [ "$OPERAGRAM_BUILD" != "0" ]; then
+    if [ "$OPERAGRAM_BUILD" != "0.0.0" ]; then
         fail "api_credentials.local.sh is missing or incomplete. A release build needs OperaGram's own API id/hash (copy api_credentials.local.sh.example and fill it in)."
     fi
     warn "api_credentials.local.sh missing - dev build with Telegram's public TEST credentials (17349). Never ship this."
@@ -139,9 +139,13 @@ fi
 ok "$(cmake --version | head -1)"
 (
     cd "$REPO_ROOT/Telegram"
+    # DESKTOP_APP_DISABLE_AUTOUPDATE=OFF compiles the update machinery in,
+    # as on Windows and Linux: OperaGram's own GitHub updater needs it, and
+    # Contents/Frameworks/Updater is what relaunches the app after an update.
     ./configure.sh \
         -D TDESKTOP_API_ID="$TDESKTOP_API_ID" \
         -D TDESKTOP_API_HASH="$TDESKTOP_API_HASH" \
+        -D DESKTOP_APP_DISABLE_AUTOUPDATE=OFF \
         -D OPERAGRAM_BUILD="$OPERAGRAM_BUILD"
 )
 
@@ -167,9 +171,19 @@ case "$ARCHS" in
     *arm64*x86_64*|*x86_64*arm64*) ok "Built $APP ($ARCHS)" ;;
     *) fail "Expected a universal binary, got: $ARCHS" ;;
 esac
-if LC_ALL=C grep -aq 344583e45741c457fe1862106095a5eb "$BIN"; then
-    if [ "$OPERAGRAM_BUILD" != "0" ]; then fail "The binary carries Telegram's TEST api_hash - refusing to package a release."; fi
-    warn "The binary carries Telegram's TEST api_hash (dev build)."
+# Relaunches the app after a self-update (launcher_mac.mm); without it the
+# update is installed but the app does not come back up.
+[ -x "$APP/Contents/Frameworks/Updater" ] || fail "$APP has no Contents/Frameworks/Updater - was DESKTOP_APP_DISABLE_AUTOUPDATE left ON?"
+# The test hash itself is always in the binary on purpose: mtp_instance.cpp
+# (kSelfHostedApiHash) sends it to self-hosted servers. What must not happen
+# is a release built WITH it as its Telegram credentials, so check the hash
+# the build was given, and that this hash really made it into the binary.
+TEST_API_HASH=344583e45741c457fe1862106095a5eb
+if [ "$TDESKTOP_API_HASH" = "$TEST_API_HASH" ]; then
+    if [ "$OPERAGRAM_BUILD" != "0.0.0" ]; then fail "Built with Telegram's TEST api_hash as its credentials - refusing to package a release."; fi
+    warn "Built with Telegram's TEST api_hash (dev build)."
+elif ! LC_ALL=C grep -aqF "$TDESKTOP_API_HASH" "$BIN"; then
+    fail "The binary does not contain the configured api_hash - the credentials did not reach the build."
 fi
 
 if [ "$PACKAGE" -eq 0 ]; then

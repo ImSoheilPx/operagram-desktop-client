@@ -13,10 +13,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/call_delayed.h"
 #include "base/event_filter.h"
 #include "base/unixtime.h"
-#include "boxes/abstract_box.h"
-#include "boxes/peer_list_controllers.h"
 #include "boxes/peers/peer_short_info_box.h"
 #include "boxes/peers/prepare_short_info_box.h"
+#include "boxes/abstract_box.h"
+#include "boxes/peer_list_controllers.h"
 #include "calls/calls_instance.h"
 #include "core/application.h"
 #include "data/data_changes.h"
@@ -29,32 +29,34 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "editor/photo_editor_common.h"
 #include "editor/photo_editor_layer_widget.h"
 #include "history/admin_log/history_admin_log_item.h"
+#include "history/view/history_view_message.h"
 #include "history/history.h"
 #include "history/history_item_components.h"
-#include "history/view/history_view_message.h"
 #include "info/profile/info_profile_values.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
+#include "operagram/operagram_product_names.h"
 #include "settings/sections/settings_premium.h"
 #include "settings/sections/settings_privacy_security.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/chat/chat_style.h"
 #include "ui/chat/chat_theme.h"
-#include "ui/painter.h"
-#include "ui/vertical_list.h"
 #include "ui/text/format_values.h" // Ui::FormatPhone
 #include "ui/text/text_utilities.h"
 #include "ui/toast/toast.h"
 #include "ui/widgets/checkbox.h"
 #include "ui/wrap/slide_wrap.h"
+#include "ui/painter.h"
+#include "ui/vertical_list.h"
 #include "window/section_widget.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
+
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
-#include "styles/style_settings.h"
 #include "styles/style_info.h"
 #include "styles/style_menu_icons.h"
+#include "styles/style_settings.h"
 
 #include <QtGui/QGuiApplication>
 #include <QtGui/QClipboard>
@@ -324,7 +326,7 @@ struct ForwardedTooltip {
 		path.lineTo(arrowLeft + arrowSize, bottom - arrowSize);
 		path.lineTo(arrowLeft - arrowSize, bottom - arrowSize);
 		{
-			PainterHighQualityEnabler hq(p);
+			auto hq = PainterHighQualityEnabler(p);
 			p.setPen(Qt::NoPen);
 			p.fillPath(path, st::toastBg);
 		}
@@ -706,7 +708,9 @@ object_ptr<Ui::RpWidget> LastSeenPrivacyController::setupBelowWidget(
 		Ui::AddSkip(content);
 		content->add(object_ptr<Ui::SettingsButton>(
 			content,
-			tr::lng_edit_lastseen_subscribe(),
+			Operagram::RewriteProductNames(
+				&controller->session(),
+				tr::lng_edit_lastseen_subscribe()),
 			st::settingsButtonLightNoIcon
 		))->setClickedCallback([=] {
 			Settings::ShowPremium(controller, u"lastseen"_q);
@@ -1112,7 +1116,7 @@ object_ptr<Ui::RpWidget> ForwardsPrivacyController::setupAboveWidget(
 			widget,
 			rect);
 
-		Painter p(widget);
+		auto p = QPainter(widget);
 		const auto theme = controller->defaultChatTheme().get();
 		auto context = theme->preparePaintContext(
 			_chatStyle.get(),
@@ -1447,7 +1451,9 @@ object_ptr<Ui::RpWidget> VoicesPrivacyController::setupBelowWidget(
 	Ui::AddSkip(content);
 	Settings::AddButtonWithIcon(
 		content,
-		tr::lng_messages_privacy_premium_button(),
+		Operagram::RewriteProductNames(
+			&controller->session(),
+			tr::lng_messages_privacy_premium_button()),
 		st::messagePrivacySubscribe,
 		{ .icon = &st::menuBlueIconPremium }
 	)->setClickedCallback([=] {
@@ -1456,7 +1462,11 @@ object_ptr<Ui::RpWidget> VoicesPrivacyController::setupBelowWidget(
 			u"voice_restrictions_require_premium"_q);
 	});
 	Ui::AddSkip(content);
-	Ui::AddDividerText(content, tr::lng_messages_privacy_premium_about());
+	Ui::AddDividerText(
+		content,
+		Operagram::RewriteProductNames(
+			&controller->session(),
+			tr::lng_messages_privacy_premium_about()));
 
 	return result;
 }
@@ -1469,8 +1479,9 @@ Fn<void()> VoicesPrivacyController::premiumClickedCallback(
 	}
 	const auto showToast = [=] {
 		auto link = tr::link(
-			tr::semibold(
-				tr::lng_settings_privacy_premium_link(tr::now)));
+			tr::semibold(Operagram::RewriteProductNames(
+				&controller->session(),
+				tr::lng_settings_privacy_premium_link(tr::now))));
 		_toastInstance = controller->showToast({
 			.text = tr::lng_settings_privacy_premium(
 				tr::now,
@@ -1670,8 +1681,9 @@ void GiftsAutoSavePrivacyController::ensureAdditionalState(
 	_state->disallowed = globalPrivacy->disallowedGiftTypesCurrent();
 	_state->promo = [=] {
 		_state->disables.fire({});
-		const auto link = tr::bold(
-			tr::lng_settings_generic_subscribe_link(tr::now));
+		const auto link = tr::bold(Operagram::RewriteProductNames(
+			session,
+			tr::lng_settings_generic_subscribe_link(tr::now)));
 		Settings::ShowPremiumPromoToast(
 			controller->uiShow(),
 			tr::lng_settings_generic_subscribe(

@@ -7,24 +7,24 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "payments/payments_checkout_process.h"
 
-#include "payments/payments_form.h"
-#include "payments/ui/payments_panel.h"
-#include "main/main_session.h"
-#include "main/main_account.h"
-#include "storage/storage_account.h"
-#include "history/history_item.h"
-#include "history/history.h"
-#include "data/data_user.h" // UserData::isBot.
+#include "api/api_cloud_password.h"
+#include "apiwrap.h"
 #include "boxes/passcode_box.h"
-#include "core/local_url_handlers.h" // TryConvertUrlToLocal.
-#include "core/file_utilities.h" // File::OpenUrl.
-#include "core/core_cloud_password.h" // Core::CloudPasswordState
 #include "core/application.h"
 #include "core/click_handler_types.h"
+#include "core/core_cloud_password.h" // Core::CloudPasswordState
 #include "core/core_screenshot_protection.h"
+#include "core/file_utilities.h" // File::OpenUrl.
+#include "core/local_url_handlers.h" // TryConvertUrlToLocal.
+#include "data/data_user.h" // UserData::isBot.
+#include "history/history.h"
+#include "history/history_item.h"
 #include "lang/lang_keys.h"
-#include "apiwrap.h"
-#include "api/api_cloud_password.h"
+#include "main/main_account.h"
+#include "main/main_session.h"
+#include "payments/ui/payments_panel.h"
+#include "payments/payments_form.h"
+#include "storage/storage_account.h"
 #include "webview/webview_dialog.h"
 #include "window/themes/window_theme.h"
 
@@ -32,6 +32,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QJsonValue>
+#include <QUrl>
 
 namespace Payments {
 namespace {
@@ -46,6 +47,23 @@ struct SessionProcesses {
 };
 
 base::flat_map<not_null<Main::Session*>, SessionProcesses> Processes;
+
+// OperaGram: same scheme, host and port.
+[[nodiscard]] bool SameWebOrigin(const QString &a, const QString &b) {
+	const auto first = QUrl(a);
+	const auto second = QUrl(b);
+	if (!first.isValid() || !second.isValid() || first.host().isEmpty()) {
+		return false;
+	}
+	const auto scheme = first.scheme().toLower();
+	if (scheme != u"https"_q && scheme != u"http"_q) {
+		return false;
+	}
+	const auto defaultPort = (scheme == u"https"_q) ? 443 : 80;
+	return (second.scheme().toLower() == scheme)
+		&& !first.host().compare(second.host(), Qt::CaseInsensitive)
+		&& (first.port(defaultPort) == second.port(defaultPort));
+}
 
 [[nodiscard]] SessionProcesses &LookupSessionProcesses(
 		not_null<Main::Session*> session) {
@@ -769,6 +787,14 @@ std::optional<QDate> CheckoutProcess::panelOverrideExpireDateThreshold() {
 
 bool CheckoutProcess::panelWebviewNavigationAttempt(const QString &uri) {
 	if (Core::TryConvertUrlToLocal(uri) == uri) {
+		return true;
+	}
+	// OperaGram: a self-hosted server's checkout page (the form's url,
+	// https://<server>/pay/<token>) can be on the account's own link host,
+	// which TryConvertUrlToLocal turns into oprag://, so the check above
+	// closed the panel as "Paid" before the page even loaded. Navigation
+	// that stays on the form url's own origin is the page itself.
+	if (SameWebOrigin(uri, _form->details().url)) {
 		return true;
 	}
 	// #TODO payments

@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "mtproto/details/mtproto_dcenter.h"
 #include "mtproto/details/mtproto_rsa_public_key.h"
 #include "mtproto/details/mtproto_server_time.h"
+#include "mtproto/mtproto_network_hold.h"
 #include "mtproto/special_config_request.h"
 #include "mtproto/session.h"
 #include "mtproto/mtproto_config.h"
@@ -102,6 +103,7 @@ public:
 
 	[[nodiscard]] auto nonPremiumDelayedRequests() const
 	-> rpl::producer<mtpRequestId>;
+	[[nodiscard]] rpl::producer<mtpRequestId> floodDelayedRequests() const;
 	[[nodiscard]] rpl::producer<> frozenErrorReceived() const;
 
 	void restart();
@@ -112,7 +114,8 @@ public:
 	void cancel(mtpRequestId requestId);
 	[[nodiscard]] int32 state(mtpRequestId requestId); // < 0 means waiting for such count of ms
 	void killSession(ShiftedDcId shiftedDcId);
-	void stopSession(ShiftedDcId shiftedDcId);
+	void killSessionsByShift(int shift);
+	[[nodiscard]] bool killSessionIfIdle(ShiftedDcId shiftedDcId);
 	void reInitConnection(DcId dcId);
 	void logout(Fn<void()> done);
 
@@ -195,6 +198,10 @@ private:
 	void sendAuthExport(DcId dcId);
 	void failOverAuthImports(ShiftedDcId shiftedDcId);
 	void restartAuthImport(DcId dcId, mtpRequestId requestId);
+	void authImportFailed(DcId dcId, const Error &error);
+	void failAuthWaiters(
+		const std::vector<mtpRequestId> &waiters,
+		const Error &error);
 	bool onErrorDefault(const Error &error, const Response &response);
 
 	void unpaused();
@@ -202,6 +209,7 @@ private:
 	Session *findSession(ShiftedDcId shiftedDcId);
 	not_null<Session*> startSession(ShiftedDcId shiftedDcId);
 	void scheduleSessionDestroy(ShiftedDcId shiftedDcId);
+	[[nodiscard]] ShiftedDcId chooseDestroyKeyDcId(DcId dcId) const;
 	[[nodiscard]] not_null<QThread*> getThreadForDc(ShiftedDcId shiftedDcId);
 
 	void applyDomainIps(
@@ -220,11 +228,13 @@ private:
 		mtpRequestId requestId) const;
 	std::optional<ShiftedDcId> changeRequestByDc(
 		mtpRequestId requestId, DcId newdc);
+	[[nodiscard]] ResponseHandler takeResponseHandler(mtpRequestId requestId);
 
 	void checkDelayedRequests();
 
 	const not_null<Instance*> _instance;
 	const Instance::Mode _mode = Instance::Mode::Normal;
+	const bool _networkHeld = false;
 	const std::unique_ptr<Config> _config;
 	const std::shared_ptr<base::NetworkReachability> _networkReachability;
 
@@ -241,7 +251,7 @@ private:
 	rpl::variable<DcId> _mainDcId = Fields::kDefaultMainDc;
 	bool _mainDcIdForced = false;
 	base::flat_map<DcId, std::unique_ptr<Dcenter>> _dcenters;
-	std::vector<std::unique_ptr<Dcenter>> _dcentersToDestroy;
+	base::flat_map<ShiftedDcId, std::unique_ptr<Dcenter>> _dcentersToDestroy;
 	rpl::event_stream<DcId> _dcTemporaryKeyChanged;
 
 	Session *_mainSession = nullptr;
@@ -295,6 +305,7 @@ private:
 	Fn<void(ShiftedDcId shiftedDcId)> _sessionResetHandler;
 
 	rpl::event_stream<mtpRequestId> _nonPremiumDelayedRequests;
+	rpl::event_stream<mtpRequestId> _floodDelayedRequests;
 	rpl::event_stream<> _frozenErrorReceived;
 
 	base::Timer _checkDelayedTimer;
@@ -320,10 +331,14 @@ Instance::Private::Private(
 : Sender(instance)
 , _instance(instance)
 , _mode(mode)
+, _networkHeld(details::TakeNextInstanceNetworkHold()
+	&& (mode == Instance::Mode::Normal))
 , _config(std::move(fields.config))
 , _networkReachability(base::NetworkReachability::Instance())
 , _proxySettings(Core::App().settings().proxy()) {
 	Expects(_config != nullptr);
+
+	details::SetInstanceNetworkHeld(instance, _networkHeld);
 
 	const auto idealThreadPoolSize = QThread::idealThreadCount();
 	_fileSessionThreads.resize(2 * std::max(idealThreadPoolSize / 2, 1));
@@ -348,20 +363,16 @@ Instance::Private::Private(
 		_customDeviceModel = value;
 		lock.unlock();
 
-		reInitConnection(mainDcId());
+		if (hasMainDcId()) {
+			reInitConnection(mainDcId());
+		}
 	}, _lifetime);
 
 	for (auto &key : fields.keys) {
 		auto dcId = key->dcId();
 		auto shiftedDcId = dcId;
 		if (isKeysDestroyer()) {
-			shiftedDcId = MTP::destroyKeyNextDcId(shiftedDcId);
-
-			// There could be several keys for one dc if we're destroying them.
-			// Place them all in separate shiftedDcId so that they won't conflict.
-			while (_keysForWrite.find(shiftedDcId) != _keysForWrite.cend()) {
-				shiftedDcId = MTP::destroyKeyNextDcId(shiftedDcId);
-			}
+			shiftedDcId = chooseDestroyKeyDcId(dcId);
 		}
 		_keysForWrite[shiftedDcId] = key;
 		addDc(shiftedDcId, std::move(key));
@@ -375,7 +386,8 @@ Instance::Private::Private(
 	_proxySettings.connectionTypeChanges(
 	) | rpl::on_next([=] {
 		if (_configLoader) {
-			_configLoader->setProxyEnabled(_proxySettings.isEnabled());
+			// OperaGram: whether THIS instance goes through the proxy.
+			_configLoader->setProxyEnabled(_instance->proxyEnabled());
 		}
 	}, _lifetime);
 }
@@ -519,7 +531,7 @@ rpl::producer<DcId> Instance::Private::mainDcIdValue() const {
 }
 
 void Instance::Private::requestConfig() {
-	if (_configLoader || isKeysDestroyer()) {
+	if (_configLoader || isKeysDestroyer() || _networkHeld) {
 		return;
 	}
 	_configLoader = std::make_unique<ConfigLoader>(
@@ -529,7 +541,7 @@ void Instance::Private::requestConfig() {
 		[=](const Error &error, const Response &) {
 			return configLoadFail(error);
 		},
-		_proxySettings.isEnabled());
+		_instance->proxyEnabled());
 	_configLoader->load();
 }
 
@@ -549,7 +561,7 @@ void Instance::Private::badConfigurationError(const ProxyData &proxy) {
 }
 
 void Instance::Private::syncHttpUnixtime() {
-	if (base::unixtime::http_valid() || _httpUnixtimeLoader) {
+	if (base::unixtime::http_valid() || _httpUnixtimeLoader || _networkHeld) {
 		return;
 	}
 	_httpUnixtimeLoader = std::make_unique<SpecialConfigRequest>([=] {
@@ -570,6 +582,10 @@ rpl::producer<ShiftedDcId> Instance::Private::restartsByTimeout() const {
 auto Instance::Private::nonPremiumDelayedRequests() const
 -> rpl::producer<mtpRequestId> {
 	return _nonPremiumDelayedRequests.events();
+}
+
+rpl::producer<mtpRequestId> Instance::Private::floodDelayedRequests() const {
+	return _floodDelayedRequests.events();
 }
 
 rpl::producer<> Instance::Private::frozenErrorReceived() const {
@@ -712,19 +728,52 @@ void Instance::Private::killSession(ShiftedDcId shiftedDcId) {
 	scheduleSessionDestroy(shiftedDcId);
 }
 
-void Instance::Private::stopSession(ShiftedDcId shiftedDcId) {
-	if (const auto session = findSession(shiftedDcId)) {
-		if (session != _mainSession) { // don't stop main session
-			session->stop();
+void Instance::Private::killSessionsByShift(int shift) {
+	Expects(shift > 0);
+
+	auto selected = std::vector<ShiftedDcId>();
+	for (const auto &[shiftedDcId, session] : _sessions) {
+		if (GetDcIdShift(shiftedDcId) == shift) {
+			selected.push_back(shiftedDcId);
 		}
+	}
+	for (const auto shiftedDcId : selected) {
+		killSession(shiftedDcId);
 	}
 }
 
+bool Instance::Private::killSessionIfIdle(ShiftedDcId shiftedDcId) {
+	if (!findSession(shiftedDcId)) {
+		return true;
+	}
+	{
+		QMutexLocker locker(&_requestByDcLock);
+		for (const auto &[requestId, registered] : _requestsByDc) {
+			if (std::abs(registered) == shiftedDcId
+				&& !_authImportRequests.contains(requestId)) {
+				return false;
+			}
+		}
+	}
+	killSession(shiftedDcId);
+	return true;
+}
+
 void Instance::Private::reInitConnection(DcId dcId) {
+	const auto dc = findDc(dcId);
+	auto selected = std::vector<not_null<Session*>>();
 	for (const auto &[shiftedDcId, session] : _sessions) {
 		if (BareDcId(shiftedDcId) == dcId) {
-			session->reInitConnection();
+			session->prepareReInitConnection();
+			selected.push_back(session.get());
+		} else if (dc && getDcById(shiftedDcId).get() == dc) {
+			// Shares the flag, keeps its connection for its config request.
+			session->prepareReInitConnection();
 		}
+	}
+	for (const auto &session : selected) {
+		session->setConnectionNotInited();
+		session->restart();
 	}
 }
 
@@ -793,7 +842,7 @@ not_null<Dcenter*> Instance::Private::addDc(
 void Instance::Private::removeDc(ShiftedDcId shiftedDcId) {
 	const auto i = _dcenters.find(shiftedDcId);
 	if (i != _dcenters.end()) {
-		_dcentersToDestroy.push_back(std::move(i->second));
+		_dcentersToDestroy.emplace(shiftedDcId, std::move(i->second));
 		_dcenters.erase(i);
 	}
 }
@@ -869,14 +918,7 @@ void Instance::Private::addKeysForDestroy(AuthKeysList &&keys) {
 	Expects(isKeysDestroyer());
 
 	for (auto &key : keys) {
-		const auto dcId = key->dcId();
-		auto shiftedDcId = MTP::destroyKeyNextDcId(dcId);
-
-		// There could be several keys for one dc if we're destroying them.
-		// Place them all in separate shiftedDcId so that they won't conflict.
-		while (_keysForWrite.find(shiftedDcId) != _keysForWrite.cend()) {
-			shiftedDcId = MTP::destroyKeyNextDcId(shiftedDcId);
-		}
+		const auto shiftedDcId = chooseDestroyKeyDcId(key->dcId());
 		_keysForWrite[shiftedDcId] = key;
 
 		addDc(shiftedDcId, std::move(key));
@@ -938,11 +980,14 @@ void Instance::Private::configLoadDone(const MTPConfig &result) {
 	const auto &data = result.c_config();
 	_config->apply(data);
 
-	const auto lang = qs(data.vsuggested_lang_code().value_or_empty());
-	Lang::CurrentCloudManager().setSuggestedLanguage(lang);
-	Lang::CurrentCloudManager().setCurrentVersions(
-		data.vlang_pack_version().value_or_empty(),
-		data.vbase_lang_pack_version().value_or_empty());
+	auto &langManager = Lang::CurrentCloudManager();
+	if (langManager.isActiveInstance(_instance)) {
+		const auto lang = qs(data.vsuggested_lang_code().value_or_empty());
+		langManager.setSuggestedLanguage(lang);
+		langManager.setCurrentVersions(
+			data.vlang_pack_version().value_or_empty(),
+			data.vbase_lang_pack_version().value_or_empty());
+	}
 	if (const auto prefix = data.vautoupdate_url_prefix()) {
 		Local::writeAutoupdatePrefix(qs(*prefix));
 	}
@@ -1153,20 +1198,24 @@ bool Instance::Private::hasCallback(mtpRequestId requestId) const {
 	return (it != _parserMap.cend());
 }
 
+ResponseHandler Instance::Private::takeResponseHandler(
+		mtpRequestId requestId) {
+	QMutexLocker locker(&_parserMapLock);
+	const auto i = _parserMap.find(requestId);
+	if (i == end(_parserMap)) {
+		return ResponseHandler();
+	}
+	auto result = std::move(i->second);
+	_parserMap.erase(i);
+	return result;
+}
+
 void Instance::Private::processCallback(const Response &response) {
 	const auto requestId = response.requestId;
-	ResponseHandler handler;
-	{
-		QMutexLocker locker(&_parserMapLock);
-		auto it = _parserMap.find(requestId);
-		if (it != _parserMap.cend()) {
-			handler = std::move(it->second);
-			_parserMap.erase(it);
-
-			DEBUG_LOG(("RPC Info: found parser for request %1, trying to parse response...").arg(requestId));
-		}
-	}
+	auto handler = takeResponseHandler(requestId);
 	if (handler.done || handler.fail) {
+		DEBUG_LOG(("RPC Info: found parser for request %1, trying to parse response...").arg(requestId));
+
 		const auto handleError = [&](const Error &error) {
 			DEBUG_LOG(("RPC Info: "
 				"error received, code %1, type %2, description: %3").arg(
@@ -1321,7 +1370,7 @@ bool Instance::Private::importFail(
 
 	auto it = _authImportRequests.find(response.requestId);
 	if (it != _authImportRequests.cend()) {
-		_authWaiters[it->second].clear();
+		authImportFailed(it->second, error);
 		_authImportRequests.erase(it);
 	}
 	//
@@ -1398,7 +1447,8 @@ bool Instance::Private::exportFail(
 
 	auto it = _authExportRequests.find(response.requestId);
 	if (it != _authExportRequests.cend()) {
-		_authWaiters[it->second].clear();
+		authImportFailed(it->second, error);
+		_authExportRequests.erase(it);
 	}
 	//
 	// Don't log out on export/import problems, perhaps this is a server side error.
@@ -1436,6 +1486,14 @@ void Instance::Private::failOverAuthImports(ShiftedDcId shiftedDcId) {
 		}
 		const auto requestId = i->first;
 		const auto dcId = i->second;
+
+		// A due retry would recreate the session before the queued restart.
+		_delayedRequests.erase(
+			ranges::remove(
+				_delayedRequests,
+				requestId,
+				[](const auto &entry) { return entry.first; }),
+			end(_delayedRequests));
 		i = _authImportRequests.erase(i);
 		InvokeQueued(_instance, [=] {
 			restartAuthImport(dcId, requestId);
@@ -1461,6 +1519,38 @@ void Instance::Private::restartAuthImport(
 	const auto i = _authWaiters.find(dcId);
 	if (i != end(_authWaiters) && !i->second.empty()) {
 		sendAuthExport(dcId);
+	}
+}
+
+void Instance::Private::authImportFailed(DcId dcId, const Error &error) {
+	auto waiters = base::take(_authWaiters[dcId]);
+	if (waiters.empty()) {
+		return;
+	}
+	LOG(("MTP Error: auth transfer to dc %1 failed with %2, "
+		"%3 waiting requests fail."
+		).arg(dcId
+		).arg(error.type()
+		).arg(waiters.size()));
+	InvokeQueued(_instance, [=, waiters = std::move(waiters)] {
+		failAuthWaiters(waiters, error);
+	});
+}
+
+void Instance::Private::failAuthWaiters(
+		const std::vector<mtpRequestId> &waiters,
+		const Error &error) {
+	const auto guard = QPointer<Instance>(_instance);
+	for (const auto requestId : waiters) {
+		const auto handler = takeResponseHandler(requestId);
+		_badGuestDcRequests.erase(requestId);
+		if (handler.fail) {
+			handler.fail(error, Response{ .requestId = requestId });
+			if (!guard) {
+				return;
+			}
+		}
+		unregisterRequest(requestId);
 	}
 }
 
@@ -1592,6 +1682,7 @@ bool Instance::Private::onErrorDefault(
 		}
 
 		auto secs = 1;
+		auto floodDelay = false;
 		auto nonPremiumDelay = false;
 		if (code < 0 || code >= 500) {
 			auto body = mtpTypeId(0);
@@ -1617,8 +1708,10 @@ bool Instance::Private::onErrorDefault(
 		} else if (m1.hasMatch()) {
 			secs = m1.captured(1).toInt();
 //			if (secs >= 60) return false;
+			floodDelay = true;
 		} else if (m2.hasMatch()) {
 			secs = m2.captured(1).toInt();
+			floodDelay = true;
 			nonPremiumDelay = true;
 		} else if (m3.hasMatch()) {
 			secs = m3.captured(1).toInt();
@@ -1636,6 +1729,9 @@ bool Instance::Private::onErrorDefault(
 
 		checkDelayedRequests();
 
+		if (floodDelay) {
+			_floodDelayedRequests.fire_copy(requestId);
+		}
 		if (nonPremiumDelay) {
 			_nonPremiumDelayedRequests.fire_copy(requestId);
 		}
@@ -1692,7 +1788,9 @@ bool Instance::Private::onErrorDefault(
 		session->sendPrepared(request);
 		return true;
 	} else if (type == u"CONNECTION_LANG_CODE_INVALID"_q) {
-		Lang::CurrentCloudManager().resetToDefault();
+		if (Lang::CurrentCloudManager().isActiveInstance(_instance)) {
+			Lang::CurrentCloudManager().resetToDefault();
+		}
 	} else if (type == u"FROZEN_METHOD_INVALID"_q) {
 		_frozenErrorReceived.fire({});
 	}
@@ -1755,6 +1853,16 @@ void Instance::Private::scheduleSessionDestroy(ShiftedDcId shiftedDcId) {
 	});
 }
 
+ShiftedDcId Instance::Private::chooseDestroyKeyDcId(DcId dcId) const {
+	auto result = MTP::destroyKeyNextDcId(dcId);
+
+	// Several keys for one dc each get a separate shiftedDcId.
+	while (_keysForWrite.contains(result)
+		|| _dcentersToDestroy.contains(result)) {
+		result = MTP::destroyKeyNextDcId(result);
+	}
+	return result;
+}
 
 not_null<QThread*> Instance::Private::getThreadForDc(
 		ShiftedDcId shiftedDcId) {
@@ -1866,8 +1974,10 @@ void Instance::Private::performKeyDestroy(ShiftedDcId shiftedDcId) {
 void Instance::Private::completedKeyDestroy(ShiftedDcId shiftedDcId) {
 	Expects(isKeysDestroyer());
 
+	if (!_keysForWrite.remove(shiftedDcId)) {
+		return;
+	}
 	removeDc(shiftedDcId);
-	_keysForWrite.erase(shiftedDcId);
 	killSession(shiftedDcId);
 	if (_dcenters.empty()) {
 		_allKeysDestroyed.fire({});
@@ -2023,6 +2133,10 @@ rpl::producer<mtpRequestId> Instance::nonPremiumDelayedRequests() const {
 	return _private->nonPremiumDelayedRequests();
 }
 
+rpl::producer<mtpRequestId> Instance::floodDelayedRequests() const {
+	return _private->floodDelayedRequests();
+}
+
 rpl::producer<> Instance::frozenErrorReceived() const {
 	return _private->frozenErrorReceived();
 }
@@ -2067,8 +2181,12 @@ void Instance::killSession(ShiftedDcId shiftedDcId) {
 	_private->killSession(shiftedDcId);
 }
 
-void Instance::stopSession(ShiftedDcId shiftedDcId) {
-	_private->stopSession(shiftedDcId);
+void Instance::killSessionsByShift(int shift) {
+	_private->killSessionsByShift(shift);
+}
+
+bool Instance::killSessionIfIdle(ShiftedDcId shiftedDcId) {
+	return _private->killSessionIfIdle(shiftedDcId);
 }
 
 void Instance::reInitConnection(DcId dcId) {
@@ -2111,6 +2229,49 @@ const ConfigFields &Instance::configValues() const {
 
 DcOptions &Instance::dcOptions() const {
 	return _private->dcOptions();
+}
+
+namespace {
+
+// tdesktop's public test credentials (see config.h). Self-hosted servers
+// don't check api_hash; api_id 17349 is reported as a desktop client.
+constexpr auto kSelfHostedApiId = 17349;
+constexpr auto kSelfHostedApiHash = "344583e45741c457fe1862106095a5eb";
+
+} // namespace
+
+int32 Instance::apiId() const {
+	return dcOptions().usesTelegramPublicKeys()
+		? int32(ApiId)
+		: int32(kSelfHostedApiId);
+}
+
+QString Instance::apiHash() const {
+	return dcOptions().usesTelegramPublicKeys()
+		? QString::fromLatin1(ApiHash)
+		: QString::fromLatin1(kSelfHostedApiHash);
+}
+
+bool Instance::canUseMtprotoProxy() const {
+	return dcOptions().usesTelegramPublicKeys();
+}
+
+bool Instance::canUseProxy(const ProxyData &proxy) const {
+	const auto mtprotoProxy = (proxy.type == ProxyData::Type::Mtproto)
+		|| (proxy.type == ProxyData::Type::Web);
+	return !mtprotoProxy || canUseMtprotoProxy();
+}
+
+ProxyData Instance::currentProxy() const {
+	const auto &settings = Core::App().settings().proxy();
+	return (settings.isEnabled() && canUseProxy(settings.selected()))
+		? settings.selected()
+		: ProxyData();
+}
+
+bool Instance::proxyEnabled() const {
+	const auto &settings = Core::App().settings().proxy();
+	return settings.isEnabled() && canUseProxy(settings.selected());
 }
 
 Environment Instance::environment() const {
@@ -2220,6 +2381,7 @@ rpl::lifetime &Instance::lifetime() {
 Instance::~Instance() {
 	_private->prepareToDestroy();
 	details::ForgetServerTime(this);
+	details::SetInstanceNetworkHeld(this, false);
 }
 
 } // namespace MTP

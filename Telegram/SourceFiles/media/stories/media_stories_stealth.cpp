@@ -17,20 +17,21 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "info/profile/info_profile_icon.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
+#include "operagram/operagram_product_names.h"
 #include "settings/sections/settings_premium.h"
 #include "ui/controls/feature_list.h"
 #include "ui/layers/generic_box.h"
 #include "ui/text/text_utilities.h"
 #include "ui/toast/toast.h"
+#include "ui/widgets/menu/menu_add_action_callback.h"
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/popup_menu.h"
-#include "ui/widgets/menu/menu_add_action_callback.h"
 #include "ui/painter.h"
-#include "window/window_controller.h"
 #include "window/window_session_controller.h"
-#include "styles/style_media_view.h"
-#include "styles/style_media_stories.h"
+
 #include "styles/style_layers.h"
+#include "styles/style_media_stories.h"
+#include "styles/style_media_view.h"
 #include "styles/style_menu_icons.h"
 
 namespace Media::Stories {
@@ -195,12 +196,15 @@ struct State {
 
 [[nodiscard]] object_ptr<Ui::RpWidget> MakeAbout(
 		QWidget *parent,
+		not_null<Main::Session*> session,
 		rpl::producer<State> state,
 		const style::StealthBoxStyle &st) {
-	auto text = std::move(state) | rpl::map([](const State &state) {
+	auto text = std::move(state) | rpl::map([=](const State &state) {
 		return state.premium
 			? tr::lng_stealth_mode_about(tr::now)
-			: tr::lng_stealth_mode_unlock_about(tr::now);
+			: Operagram::RewriteProductNames(
+				session,
+				tr::lng_stealth_mode_unlock_about(tr::now));
 	});
 	return object_ptr<Ui::PaddingWrap<Ui::FlatLabel>>(
 		parent,
@@ -242,6 +246,7 @@ struct State {
 		rpl::single(QString()),
 		st.box.button);
 	const auto raw = result.data();
+	raw->setFullRadius(true);
 	raw->setTextTransform(Ui::RoundButtonTextTransform::ToUpper);
 
 	const auto label = Ui::CreateChild<Ui::FlatLabel>(
@@ -304,7 +309,9 @@ struct State {
 		box->setStyle(st.box);
 		box->addRow(MakeLogo(box, st));
 		box->addRow(MakeTitle(box, st), style::al_top);
-		box->addRow(MakeAbout(box, data->state.value(), st), style::al_top);
+		box->addRow(
+			MakeAbout(box, &show->session(), data->state.value(), st),
+			style::al_top);
 		const auto make = [&](const Ui::FeatureListEntry &entry) {
 			return Ui::MakeFeatureListEntry(
 				box,
@@ -327,17 +334,14 @@ struct State {
 		button->resizeToWidth(st::boxWideWidth
 			- st.box.buttonPadding.left()
 			- st.box.buttonPadding.right());
-		button->setClickedCallback([=] {
+		button->setClickedCallback([=, dark = st.dark] {
 			const auto now = data->state.current();
 			if (now.mode.enabledTill > now.now) {
 				show->showToast(ToastActivated());
 				box->closeBox();
 			} else if (!now.premium) {
 				data->requested = false;
-				if (const auto window = show->resolveWindow()) {
-					ShowPremiumPreviewBox(window, PremiumFeature::Stories);
-					window->window().activate();
-				}
+				ShowStoriesPremiumPreviewBox(show, dark);
 			} else if (now.mode.cooldownTill > now.now) {
 				show->showToast(ToastCooldown());
 				box->closeBox();

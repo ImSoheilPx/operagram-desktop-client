@@ -8,12 +8,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #pragma once
 
 #include "base/expected.h"
+#include "base/flags.h"
 #include "base/object_ptr.h"
 #include "base/weak_ptr.h"
-#include "base/flags.h"
 #include "ui/platform/ui_platform_utility.h"
-#include "ui/rect_part.h"
+#include "ui/text/text_entity.h"
 #include "ui/widgets/separate_panel.h"
+#include "ui/rect_part.h"
 #include "webview/webview_common.h"
 #include <crl/crl_time.h>
 #include <QtCore/QRect>
@@ -63,6 +64,9 @@ enum class MenuButton {
 	RemoveFromMainMenu = 0x04,
 	ShareGame          = 0x08,
 	Report             = 0x10,
+	// OperaGram: no Terms / Privacy Policy item (see bot_attach_web_view).
+	HideTerms          = 0x20,
+	HidePrivacy        = 0x40,
 };
 inline constexpr bool is_flag_type(MenuButton) { return true; }
 using MenuButtons = base::flags<MenuButton>;
@@ -103,6 +107,13 @@ struct RequestChatRequest {
 	Fn<void(QString)> callback;
 };
 
+struct ShareStoryRequest {
+	QString mediaUrl;
+	TextWithTags caption;
+	QString widgetLinkUrl;
+	QString widgetLinkName;
+};
+
 class Delegate {
 public:
 	[[nodiscard]] virtual Webview::ThemeParams botThemeParams() = 0;
@@ -137,6 +148,7 @@ public:
 	virtual void botSendPreparedMessage(
 		SendPreparedMessageRequest request) = 0;
 	virtual void botRequestChat(RequestChatRequest request) = 0;
+	virtual void botShareToStory(ShareStoryRequest request) = 0;
 	virtual void botVerifyAge(int age) = 0;
 	virtual void botOpenTermsOfService() = 0;
 	virtual void botOpenPrivacyPolicy() = 0;
@@ -287,7 +299,7 @@ private:
 	void openInvoice(const QJsonObject &args);
 	void openPopup(const QJsonObject &args);
 	void openScanQrPopup(const QJsonObject &args);
-	void openShareStory(const QJsonObject &args);
+	void processShareToStory(const QJsonObject &args);
 	void requestWriteAccess();
 	void replyRequestWriteAccess(bool allowed);
 	void requestPhone();

@@ -16,15 +16,17 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_session.h"
 #include "data/data_user.h"
 #include "info/info_controller.h"
+#include "lang/lang_keys.h"
 #include "main/main_session.h"
+#include "operagram/operagram_product_names.h"
+#include "settings/sections/settings_premium.h"
 #include "ui/text/text_utilities.h"
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/scroll_area.h"
 #include "ui/widgets/tooltip.h"
 #include "ui/ui_utility.h"
-#include "lang/lang_keys.h"
-#include "settings/sections/settings_premium.h"
 #include "window/window_session_controller.h"
+
 #include "styles/style_info.h"
 
 namespace Info::SimilarPeers {
@@ -166,16 +168,18 @@ void ListController::setupUnlock() {
 		&_peer->session()).similarChannelsPremium();
 	const auto about = Ui::CreateChild<Ui::FlatLabel>(
 		_unlock,
-		(_peer->isBroadcast()
-			? tr::lng_similar_channels_premium_all
-			: tr::lng_similar_bots_premium_all)(
-				lt_count,
-				rpl::single(upto * 1.),
-				lt_link,
-				tr::lng_similar_channels_premium_all_link(
-					tr::bold
-				) | rpl::map(tr::link),
-				tr::rich),
+		Operagram::RewriteProductNames(
+			&_peer->session(),
+			(_peer->isBroadcast()
+				? tr::lng_similar_channels_premium_all
+				: tr::lng_similar_bots_premium_all)(
+					lt_count,
+					rpl::single(upto * 1.),
+					lt_link,
+					tr::lng_similar_channels_premium_all_link(
+						tr::bold
+					) | rpl::map(tr::link),
+					tr::rich)),
 		st::similarChannelsLockAbout);
 	about->setClickHandlerFilter([=](const auto &...) {
 		const auto window = _controller->parentController();

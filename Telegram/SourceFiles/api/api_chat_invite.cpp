@@ -7,8 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "api/api_chat_invite.h"
 
-#include "apiwrap.h"
 #include "api/api_credits.h"
+#include "apiwrap.h"
 #include "boxes/premium_limits_box.h"
 #include "core/application.h"
 #include "data/components/credits.h"
@@ -24,26 +24,29 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "inline_bots/bot_attach_web_view.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
+#include "operagram/operagram_stars_refusals.h"
 #include "settings/settings_credits_graphics.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/controls/userpic_button.h"
 #include "ui/effects/credits_graphics.h"
 #include "ui/effects/premium_graphics.h"
 #include "ui/effects/premium_stars_colored.h"
-#include "ui/empty_userpic.h"
 #include "ui/layers/generic_box.h"
-#include "ui/painter.h"
-#include "ui/rect.h"
 #include "ui/text/text_utilities.h"
 #include "ui/toast/toast.h"
+#include "ui/empty_userpic.h"
+#include "ui/rect.h"
 #include "ui/vertical_list.h"
 #include "window/window_session_controller.h"
+
 #include "styles/style_api_chat_invite.h"
 #include "styles/style_chat_helpers.h"
 #include "styles/style_color_indices.h"
 #include "styles/style_credits.h"
 #include "styles/style_info.h"
 #include "styles/style_layers.h"
+
+#include <QtGui/QPainter>
 
 namespace Api {
 
@@ -212,6 +215,7 @@ void ConfirmSubscriptionBox(
 		std::optional<MTP::Sender> api;
 		Ui::RpWidget* saveButton = nullptr;
 		rpl::variable<bool> loading;
+		Fn<void()> retry; // OperaGram: pay again after a top-up.
 	};
 	const auto state = box->lifetime().make_state<State>();
 
@@ -387,7 +391,17 @@ void ConfirmSubscriptionBox(
 			if (weak) {
 				state->api = std::nullopt;
 			}
-			show->showToast(id);
+			// OperaGram: BALANCE_TOO_LOW -> top up and retry once,
+			// STARS_PAID_ONLY -> buy-Stars options.
+			const auto handled = Operagram::HandleStarsRefusal(
+				Main::MakeSessionShow(show, session),
+				id,
+				amount,
+				Settings::SmallBalanceSubscription{ .name = name },
+				crl::guard(box, [=] { state->retry(); }));
+			if (!handled) {
+				show->showToast(id);
+			}
 			state->loading.force_assign(false);
 		}).send();
 		if (state->saveButton) {
@@ -418,6 +432,14 @@ void ConfirmSubscriptionBox(
 			Settings::SmallBalanceSubscription{ .name = name },
 			done);
 	});
+	state->retry = [=] {
+		if (state->api) {
+			return;
+		}
+		state->api.emplace(&session->mtp());
+		state->loading.force_assign(true);
+		sendCredits();
+	};
 
 	if (const auto saveButton = state->saveButton) {
 		using namespace Info::Statistics;
@@ -605,7 +627,7 @@ void ConfirmInviteBox(
 
 		rawStrip->paintRequest(
 		) | rpl::on_next([=] {
-			auto p = Painter(rawStrip);
+			auto p = QPainter(rawStrip);
 			const auto total = int(state->participants.size());
 			const auto totalWidth = total * userWidth;
 			auto left = (rawStrip->width() - totalWidth) / 2;
@@ -715,7 +737,7 @@ void CheckChatInvite(
 			if (invitePeekChannel) {
 				box->boxClosing(
 				) | rpl::filter([=] {
-					return !invitePeekChannel->amIn();
+					return !invitePeekChannel->amParticipant();
 				}) | rpl::on_next([=] {
 					if (const auto strong = weak.get()) {
 						strong->clearSectionStack(Window::SectionShow(

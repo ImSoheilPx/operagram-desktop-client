@@ -78,6 +78,28 @@ public:
 	[[nodiscard]] Config &config() const;
 	[[nodiscard]] const ConfigFields &configValues() const;
 	[[nodiscard]] DcOptions &dcOptions() const;
+
+	// OperaGram: the api_id/api_hash to send to this instance's server.
+	// Our own Telegram credentials go to official Telegram only; any other
+	// server (ours or a third-party one) gets tdesktop's public test pair,
+	// so a self-hosted server can't collect and reuse them.
+	[[nodiscard]] int32 apiId() const;
+	[[nodiscard]] QString apiHash() const;
+
+	// OperaGram: an MTProto proxy (type Mtproto or Web) forwards by dc_id
+	// to Telegram's data centers. Only an instance on Telegram (the same
+	// check as apiId() above) may use one: on any other server it would
+	// carry this account's auth key to Telegram and never connect, so such
+	// an instance goes direct instead. SOCKS5 and HTTP proxies only tunnel
+	// TCP and stay usable by every instance.
+	[[nodiscard]] bool canUseMtprotoProxy() const;
+	[[nodiscard]] bool canUseProxy(const ProxyData &proxy) const;
+
+	// Main thread. The global proxy as this instance actually uses it:
+	// the selected one while it's enabled and canUseProxy(), else none.
+	[[nodiscard]] ProxyData currentProxy() const;
+	[[nodiscard]] bool proxyEnabled() const;
+
 	[[nodiscard]] Environment environment() const;
 	[[nodiscard]] bool isTestMode() const;
 	[[nodiscard]] QString deviceModel() const;
@@ -100,7 +122,8 @@ public:
 
 	// Main thread.
 	void killSession(ShiftedDcId shiftedDcId);
-	void stopSession(ShiftedDcId shiftedDcId);
+	void killSessionsByShift(int shift);
+	[[nodiscard]] bool killSessionIfIdle(ShiftedDcId shiftedDcId);
 	void reInitConnection(DcId dcId);
 	void logout(Fn<void()> done);
 
@@ -143,6 +166,7 @@ public:
 
 	[[nodiscard]] auto nonPremiumDelayedRequests() const
 		-> rpl::producer<mtpRequestId>;
+	[[nodiscard]] rpl::producer<mtpRequestId> floodDelayedRequests() const;
 	[[nodiscard]] rpl::producer<> frozenErrorReceived() const;
 
 	void syncHttpUnixtime();

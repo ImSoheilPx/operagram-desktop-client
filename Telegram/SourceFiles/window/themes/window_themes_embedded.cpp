@@ -8,11 +8,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/themes/window_themes_embedded.h"
 
 #include "base/platform/base_platform_info.h"
-#include "lang/lang_keys.h"
-#include "storage/serialize_common.h"
 #include "core/application.h"
 #include "core/core_settings.h"
 #include "data/data_wall_paper.h"
+#include "lang/lang_keys.h"
+#include "storage/serialize_common.h"
 #include "ui/chat/chat_theme.h"
 #include "ui/style/style_palette_colorizer.h"
 #include "window/themes/window_theme.h"
@@ -342,6 +342,18 @@ void Colorize(EmbeddedScheme &scheme, const style::colorizer &colorizer) {
 	}
 }
 
+namespace {
+
+// OperaGram: Daylight grid swatch on self-hosted servers, Telegram's green
+// on official Telegram (see Data::OperagramGridDefault).
+[[nodiscard]] QColor OperagramClassicSwatch() {
+	return style::ColorFromHex(Data::OperagramGridDefault()
+		? "a9cdfa"
+		: "9bd494");
+}
+
+} // namespace
+
 std::vector<EmbeddedScheme> EmbeddedThemes() {
 	const auto qColor = [](auto hex) {
 		return style::ColorFromHex(hex);
@@ -352,7 +364,7 @@ std::vector<EmbeddedScheme> EmbeddedThemes() {
 	return {
 		EmbeddedScheme{
 			EmbeddedType::Default,
-			qColor("9bd494"),
+			OperagramClassicSwatch(), // OperaGram: the active server's default.
 			qColor("eaffdc"),
 			qColor("ffffff"),
 			qColor("eaffdc"),
@@ -673,7 +685,7 @@ Ui::ChatThemeBackground PrepareDefaultBackground(bool dark) {
 	if (!dark) {
 		const auto paper = Data::DefaultWallPaper();
 		return Ui::PrepareBackgroundImage({
-			.path = u":/gui/art/background.tgv"_q,
+			.path = Data::DefaultWallPaperPatternPath(), // OperaGram.
 			.gzipSvg = true,
 			.colors = paper.backgroundColors(),
 			.isPattern = true,

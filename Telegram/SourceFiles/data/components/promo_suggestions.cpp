@@ -72,10 +72,7 @@ void PromoSuggestions::refreshTopPromotion() {
 		return;
 	}
 	const auto key = [&]() -> std::pair<QString, uint32> {
-		if (!Core::App().settings().proxy().isEnabled()) {
-			return {};
-		}
-		const auto &proxy = Core::App().settings().proxy().selected();
+		const auto proxy = _session->mtp().currentProxy();
 		if (proxy.type != MTP::ProxyData::Type::Mtproto
 			&& proxy.type != MTP::ProxyData::Type::Web) {
 			return {};
@@ -100,6 +97,11 @@ void PromoSuggestions::refreshTopPromotion() {
 
 		result.match([&](const MTPDhelp_promoDataEmpty &data) {
 			setTopPromoted(nullptr, QString(), QString());
+			if (!_pendingSuggestions.empty() || _custom) {
+				_pendingSuggestions.clear();
+				_custom = std::nullopt;
+				_refreshed.fire({});
+			}
 		}, [&](const MTPDhelp_promoData &data) {
 			_session->data().processChats(data.vchats());
 			_session->data().processUsers(data.vusers());

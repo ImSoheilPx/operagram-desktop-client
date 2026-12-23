@@ -7,19 +7,21 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "window/window_connecting_widget.h"
 
-#include "ui/widgets/buttons.h"
-#include "ui/effects/radial_animation.h"
-#include "ui/painter.h"
-#include "ui/ui_utility.h"
-#include "mtproto/mtp_instance.h"
-#include "mtproto/facade.h"
-#include "main/main_account.h"
+#include "boxes/abstract_box.h"
+#include "boxes/connection_box.h"
 #include "core/application.h"
 #include "core/core_settings.h"
 #include "core/update_checker.h"
-#include "boxes/connection_box.h"
-#include "boxes/abstract_box.h"
 #include "lang/lang_keys.h"
+#include "main/main_account.h"
+#include "mtproto/facade.h"
+#include "mtproto/mtp_instance.h"
+#include "mtproto/mtproto_network_hold.h"
+#include "ui/effects/radial_animation.h"
+#include "ui/widgets/buttons.h"
+#include "ui/painter.h"
+#include "ui/ui_utility.h"
+
 #include "styles/style_window.h"
 
 #include <QtGui/QWindow>
@@ -55,7 +57,14 @@ Progress::Progress(QWidget *parent)
 	setAttribute(Qt::WA_OpaquePaintEvent);
 	setAttribute(Qt::WA_TransparentForMouseEvents);
 	resize(st::connectingRadial.size);
-	_animation.start(st::connectingRadial.sineDuration);
+
+	shownValue() | rpl::on_next([=](bool shown) {
+		if (shown) {
+			_animation.start(st::connectingRadial.sineDuration);
+		} else {
+			_animation.stop(anim::type::instant);
+		}
+	}, lifetime());
 }
 
 void Progress::paintEvent(QPaintEvent *e) {
@@ -257,7 +266,9 @@ void ConnectionState::createWidget() {
 	_widget = base::make_unique_q<Widget>(_parent, _account, _currentLayout);
 	_widget->setVisible(!_forceHidden);
 
-	updateWidth();
+	_parent->widthValue() | rpl::on_next([=] {
+		updateWidth();
+	}, _widget->lifetime());
 
 	rpl::combine(
 		visibility(),
@@ -313,8 +324,11 @@ void ConnectionState::refreshState() {
 		const auto ready = !Core::UpdaterDisabled()
 			&& (Checker().state() == Checker::State::Ready);
 		const auto state = _account->mtp().dcstate();
-		const auto proxy = Core::App().settings().proxy().isEnabled();
-		if (state == MTP::ConnectingState
+		const auto proxy = _account->mtp().proxyEnabled();
+		if (MTP::details::InstanceNetworkHeld(&_account->mtp())) {
+			// OperaGram: nothing to connect to until a server is picked.
+			return { State::Type::Connected, proxy, exposed, under, ready };
+		} else if (state == MTP::ConnectingState
 			|| state == MTP::DisconnectedState
 			|| (state < 0 && state > -600)) {
 			return { State::Type::Connecting, proxy, exposed, under, ready };
@@ -490,7 +504,9 @@ void ConnectionState::updateWidth() {
 		st::connectingMargin
 	);
 	if (_widget) {
-		_widget->resize(desired.size());
+		const auto minimal = desired.width() - int(current);
+		const auto limit = std::max(_parent->width(), minimal);
+		_widget->resize(std::min(desired.width(), limit), desired.height());
 		_widget->update();
 	}
 	refreshProgressVisibility();
@@ -529,8 +545,8 @@ rpl::producer<> ConnectionState::Widget::refreshStateRequests() const {
 }
 
 void ConnectionState::Widget::paintEvent(QPaintEvent *e) {
-	Painter p(this);
-	PainterHighQualityEnabler hq(p);
+	auto p = QPainter(this);
+	auto hq = PainterHighQualityEnabler(p);
 
 	p.setPen(Qt::NoPen);
 	p.setBrush(st::windowBg);
@@ -551,14 +567,16 @@ void ConnectionState::Widget::paintEvent(QPaintEvent *e) {
 		p.setFont(st::normalFont);
 		p.setPen(st::windowSubTextFg);
 		if (available >= _currentLayout.textWidth) {
-			p.drawTextLeft(
+			Ui::DrawTextLeft(
+				p,
 				text.x(),
 				text.y(),
 				width(),
 				_currentLayout.text,
 				_currentLayout.textWidth);
 		} else {
-			p.drawTextLeft(
+			Ui::DrawTextLeft(
+				p,
 				text.x(),
 				text.y(),
 				width(),
@@ -624,6 +642,7 @@ void ConnectionState::Widget::setLayout(const Layout &layout) {
 	_currentLayout = layout;
 	_proxyIcon->setToggled(_currentLayout.proxyEnabled);
 	refreshRetryLink(_currentLayout.hasRetry);
+	updateRetryGeometry();
 	setAccessibleName(_currentLayout.text);
 }
 

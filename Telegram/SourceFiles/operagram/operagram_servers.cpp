@@ -593,8 +593,9 @@ QString FormatEndpoint(const Server &server) {
 
 std::vector<Server> ListServers() {
 	auto result = std::vector<Server>();
-	result.push_back(TelegramServer());
+	// OperaGram first, Telegram second, then the user's own servers.
 	result.push_back(OfficialServer());
+	result.push_back(TelegramServer());
 	return result;
 }
 
@@ -796,6 +797,11 @@ QString ServerScopeKeyForAccount(not_null<Main::Account*> account) {
 
 bool ShouldUseCloudLangPack() {
 	return true;
+}
+
+bool AccountUsesTelegramServer(not_null<Main::Account*> account) {
+	return !ReadSavedServerSelection(account)
+		|| CurrentServerForAccount(account).isTelegram;
 }
 
 QString ResolveServerLogoPath(const QString &logoPath) {

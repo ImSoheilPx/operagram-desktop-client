@@ -7,25 +7,30 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "info/channel_statistics/boosts/giveaway/select_countries_box.h"
 
+#include "countries/countries_flags.h"
 #include "countries/countries_instance.h"
 #include "lang/lang_keys.h"
-#include "ui/emoji_config.h"
 #include "ui/layers/generic_box.h"
-#include "ui/painter.h"
-#include "ui/rect.h"
-#include "ui/vertical_list.h"
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/checkbox.h"
 #include "ui/widgets/labels.h"
 #include "ui/widgets/multi_select.h"
 #include "ui/wrap/slide_wrap.h"
+#include "ui/emoji_config.h"
+#include "ui/text/text_custom_emoji.h" // OperaGram: TryMakeFlagEmoji result.
+#include "ui/painter.h"
+#include "ui/rect.h"
+#include "ui/vertical_list.h"
+
 #include "styles/style_boxes.h"
 #include "styles/style_giveaway.h"
 
 namespace Ui {
 namespace {
 
-[[nodiscard]] QImage CacheFlagEmoji(const QString &flag) {
+[[nodiscard]] QImage CacheFlagEmoji(
+		const QString &iso2,
+		const QString &flag) {
 	const auto &st = st::giveawayGiftCodeCountrySelect.item;
 	auto roundPaintCache = QImage(
 		Size(st.height) * style::DevicePixelRatio(),
@@ -34,19 +39,29 @@ namespace {
 	roundPaintCache.fill(Qt::transparent);
 	{
 		const auto size = st.height;
-		auto p = Painter(&roundPaintCache);
+		auto p = QPainter(&roundPaintCache);
 		auto hq = PainterHighQualityEnabler(p);
-		const auto flagText = Ui::Text::String(st::defaultTextStyle, flag);
 		p.setPen(st.textBg);
 		p.setBrush(st.textBg);
 		p.drawEllipse(0, 0, size, size);
-		flagText.draw(p, {
-			.position = QPoint(
-				0 + (size - flagText.maxWidth()) / 2,
-				0 + (size - flagText.minHeight()) / 2),
-			.outerWidth = size,
-			.availableWidth = size,
-		});
+		const auto image = Countries::FlagImage(iso2, st::emojiSize);
+		if (!image.isNull()) {
+			p.drawImage(
+				(size - st::emojiSize) / 2,
+				(size - st::emojiSize) / 2,
+				image);
+		} else {
+			const auto flagText = Ui::Text::String(
+				st::defaultTextStyle,
+				flag);
+			flagText.draw(p, {
+				.position = QPoint(
+					0 + (size - flagText.maxWidth()) / 2,
+					0 + (size - flagText.minHeight()) / 2),
+				.outerWidth = size,
+				.availableWidth = size,
+			});
+		}
 	}
 	return roundPaintCache;
 }
@@ -100,8 +115,17 @@ void SelectCountriesBox(
 		const auto itemId = buttons.size();
 		auto button = object_ptr<SettingsButton>(
 			box->verticalLayout(),
-			rpl::single(flag + ' ' + displayName),
-			buttonSt);
+			rpl::single(Countries::FlagWithEntities(
+				country.iso2
+			).append(' ').append(displayName)),
+			buttonSt,
+			Text::MarkedContext{
+				.customEmojiFactory = [](
+						QStringView data,
+						const Text::MarkedContext &) {
+					return Countries::TryMakeFlagEmoji(data);
+				},
+			});
 		const auto radio = Ui::CreateChild<Ui::RpWidget>(button.data());
 		const auto radioView = std::make_shared<Ui::RadioView>(
 			st::defaultRadio,
@@ -123,8 +147,8 @@ void SelectCountriesBox(
 				(buttonHeight - radioSize.height()) / 2);
 		}
 
-		const auto roundPaintCache = CacheFlagEmoji(flag);
-		const auto paintCallback = [=](Painter &p, int x, int y, int, int) {
+		const auto roundPaintCache = CacheFlagEmoji(country.iso2, flag);
+		const auto paintCallback = [=](QPainter &p, int x, int y, int, int) {
 			p.drawImage(x, y, roundPaintCache);
 		};
 		const auto choose = [=](bool clicked) {

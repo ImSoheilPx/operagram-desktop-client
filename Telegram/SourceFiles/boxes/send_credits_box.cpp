@@ -11,17 +11,18 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "apiwrap.h"
 #include "core/ui_integration.h" // TextContext
 #include "data/components/credits.h"
+#include "data/stickers/data_custom_emoji.h"
 #include "data/data_credits.h"
 #include "data/data_photo.h"
 #include "data/data_session.h"
 #include "data/data_user.h"
-#include "data/stickers/data_custom_emoji.h"
 #include "history/history.h"
 #include "history/history_item.h"
 #include "info/channel_statistics/boosts/giveaway/boost_badge.h" // InfiniteRadialAnimationWidget.
 #include "lang/lang_keys.h"
 #include "main/session/session_show.h"
 #include "main/main_session.h"
+#include "operagram/operagram_stars_refusals.h"
 #include "payments/payments_checkout_process.h"
 #include "payments/payments_form.h"
 #include "settings/settings_credits_graphics.h"
@@ -32,12 +33,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/effects/premium_top_bar.h" // Ui::Premium::ColorizedSvg.
 #include "ui/image/image_prepare.h"
 #include "ui/layers/generic_box.h"
-#include "ui/painter.h"
-#include "ui/rect.h"
 #include "ui/text/text_utilities.h"
-#include "ui/vertical_list.h"
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/peer_bubble.h"
+#include "ui/painter.h"
+#include "ui/rect.h"
+#include "ui/vertical_list.h"
+
 #include "styles/style_chat.h"
 #include "styles/style_credits.h"
 #include "styles/style_giveaway.h"
@@ -97,7 +99,7 @@ struct PaidMediaData {
 }
 
 void AddTerms(
-		not_null<Ui::BoxContent*> box,
+		not_null<Ui::GenericBox*> box,
 		not_null<Ui::RpWidget*> button,
 		const style::Box &stBox) {
 	const auto terms = Ui::CreateChild<Ui::FlatLabel>(
@@ -112,6 +114,7 @@ void AddTerms(
 			}),
 			tr::rich),
 		st::inviteLinkSubscribeBoxTerms);
+	terms->resizeToWidth(box->width() - rect::m::sum::h(st::boxRowPadding));
 	const auto &buttonPadding = stBox.buttonPadding;
 	const auto style = box->lifetime().make_state<style::Box>(style::Box{
 		.buttonPadding = buttonPadding + QMargins(0, 0, 0, terms->height()),
@@ -306,6 +309,7 @@ void SendCreditsBox(
 	}
 	struct State {
 		rpl::variable<bool> confirmButtonBusy = false;
+		Fn<void()> sendStars; // OperaGram: retry after a top-up.
 	};
 	const auto state = box->lifetime().make_state<State>();
 	const auto &stBox = st::giveawayGiftCodeBox;
@@ -387,6 +391,17 @@ void SendCreditsBox(
 			SendCreditsConfirmText(session, form.get()),
 			st::creditsBoxAbout),
 		style::al_top);
+	// OperaGram: show the form's description (our server puts the
+	// "you have N bought Stars" note there), small and secondary.
+	if (!form->description.trimmed().isEmpty()) {
+		Ui::AddSkip(content);
+		box->addRow(
+			object_ptr<Ui::FlatLabel>(
+				box,
+				rpl::single(form->description.trimmed()),
+				st::creditsBoxAboutDivider),
+			style::al_top);
+	}
 	Ui::AddSkip(content);
 	Ui::AddSkip(content);
 
@@ -428,11 +443,20 @@ void SendCreditsBox(
 			} else if (id == u"BOT_PRECHECKOUT_TIMEOUT"_q) {
 				show->showToast(
 					tr::lng_payments_precheckout_stars_timeout(tr::now));
+			} else if (Operagram::HandleStarsRefusal(
+					Main::MakeSessionShow(show, session),
+					id,
+					form->invoice.credits,
+					SmallBalanceSourceFromForm(form),
+					crl::guard(box, [=] { state->sendStars(); }))) {
+				// OperaGram: BALANCE_TOO_LOW -> top up and retry once,
+				// STARS_PAID_ONLY -> buy-Stars options.
 			} else {
 				show->showToast(id);
 			}
 		}).send();
 	};
+	state->sendStars = sendStars;
 
 	const auto button = box->addButton(rpl::single(QString()), [=] {
 		Settings::MaybeRequestBalanceIncrease(

@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "mtproto/details/mtproto_dcenter.h"
 #include "mtproto/session_private.h"
+#include "mtproto/mtproto_network_hold.h"
 #include "mtproto/mtproto_auth_key.h"
 #include "core/application.h"
 #include "core/core_settings.h"
@@ -50,13 +51,15 @@ void SessionData::withSession(Callback &&callback) {
 	}
 }
 
-void SessionData::notifyConnectionInited(const SessionOptions &options) {
-	// #TODO race
-	const auto current = this->options();
-	if (current.cloudLangCode == _options.cloudLangCode
-		&& current.systemLangCode == _options.systemLangCode
-		&& current.langPackName == _options.langPackName
-		&& current.proxy == _options.proxy) {
+void SessionData::notifyConnectionInited(
+		const SessionOptions &options,
+		uint64 reInitGeneration) {
+	QReadLocker optionsLock(&_optionsLock);
+	if (reInitGeneration == _reInitGeneration
+		&& options.cloudLangCode == _options.cloudLangCode
+		&& options.systemLangCode == _options.systemLangCode
+		&& options.langPackName == _options.langPackName
+		&& options.proxy == _options.proxy) {
 		QMutexLocker lock(&_ownerMutex);
 		if (_owner) {
 			_owner->notifyDcConnectionInited();
@@ -175,19 +178,27 @@ Session::~Session() {
 	if (_myKeyCreation != CreatingKeyType::None) {
 		releaseKeyCreationOnFail();
 	}
+
+	// Wake key waiters even if the worker released creation before the kill.
+	const auto dcId = _dc->id();
+	const auto instance = _instance;
+	InvokeQueued(instance, [instance, dcId] {
+		instance->dcTemporaryKeyChanged(dcId);
+	});
 }
 
 void Session::watchDcKeyChanges() {
 	_instance->dcTemporaryKeyChanged(
 	) | rpl::filter([=](DcId dcId) {
-		return (dcId == _shiftedDcId) || (dcId == BareDcId(_shiftedDcId));
+		return (dcId == _shiftedDcId) || (dcId == _dc->id());
 	}) | rpl::on_next([=] {
 		DEBUG_LOG(("AuthKey Info: dcTemporaryKeyChanged in Session %1"
 			).arg(_shiftedDcId));
 		if (const auto captured = _private) {
-			InvokeQueued(captured, [=] {
+			const auto shiftedDcId = _shiftedDcId;
+			InvokeQueued(captured, [captured, shiftedDcId] {
 				DEBUG_LOG(("AuthKey Info: calling Connection::updateAuthKey in Session %1"
-					).arg(_shiftedDcId));
+					).arg(shiftedDcId));
 				captured->updateAuthKey();
 			});
 		}
@@ -217,6 +228,9 @@ void Session::watchDcOptionsChanges() {
 
 void Session::start() {
 	killConnection();
+	if (details::InstanceNetworkHeld(_instance)) {
+		return;
+	}
 	_private = new SessionPrivate(
 		_instance,
 		_thread.get(),
@@ -231,17 +245,17 @@ void Session::restart() {
 	}
 	refreshOptions();
 	if (const auto captured = _private) {
+		const auto reInitGeneration = _data->reInitGeneration();
 		InvokeQueued(captured, [=] {
-			captured->restartNow();
+			captured->restartNow(reInitGeneration);
 		});
 	}
 }
 
 void Session::refreshOptions() {
 	const auto &settings = Core::App().settings().proxy();
-	const auto &proxy = settings.selected();
-	const auto isEnabled = settings.isEnabled();
-	const auto proxyType = (isEnabled ? proxy.type : ProxyData::Type::None);
+	const auto proxy = _instance->currentProxy();
+	const auto proxyType = proxy.type;
 	const auto useTcp = (proxyType != ProxyData::Type::Http);
 	const auto useHttp = (proxyType != ProxyData::Type::Mtproto)
 		&& (proxyType != ProxyData::Type::Web);
@@ -251,16 +265,16 @@ void Session::refreshOptions() {
 		_instance->systemLangCode(),
 		_instance->cloudLangCode(),
 		_instance->langPackName(),
-		(isEnabled ? proxy : ProxyData()),
+		proxy,
 		useIPv4,
 		useIPv6,
 		useHttp,
 		useTcp));
 }
 
-void Session::reInitConnection() {
-	setConnectionNotInited();
-	restart();
+void Session::prepareReInitConnection() {
+	_data->advanceReInitGeneration();
+	refreshOptions();
 }
 
 void Session::setConnectionNotInited() {
@@ -330,6 +344,9 @@ void Session::needToResumeAndSend() {
 	if (!_private) {
 		DEBUG_LOG(("Session Info: resuming session dcWithShift %1").arg(_shiftedDcId));
 		start();
+		if (!_private) {
+			return;
+		}
 	}
 	const auto captured = _private;
 	const auto ping = base::take(_ping);
@@ -484,11 +501,10 @@ bool Session::releaseGenericKeyCreationOnDone(
 		DEBUG_LOG(("AuthKey Info: Persistent key changed "
 			"while binding temporary, dcWithShift %1"
 			).arg(_shiftedDcId));
-		return false;
+	} else {
+		DEBUG_LOG(("AuthKey Info: Session key bound, setting, dcWithShift %1"
+			).arg(_shiftedDcId));
 	}
-
-	DEBUG_LOG(("AuthKey Info: Session key bound, setting, dcWithShift %1"
-		).arg(_shiftedDcId));
 
 	const auto dcId = _dc->id();
 	const auto instance = _instance;
@@ -499,7 +515,7 @@ bool Session::releaseGenericKeyCreationOnDone(
 			instance->dcTemporaryKeyChanged(dcId);
 		}
 	});
-	return true;
+	return result;
 }
 
 void Session::releaseKeyCreationOnFail() {
@@ -549,11 +565,11 @@ void Session::tryToReceive() {
 		DEBUG_LOG(("Session Error: can't receive in a killed session"));
 		return;
 	}
-	if (paused()) {
-		_needToReceive = true;
-		return;
-	}
 	while (true) {
+		if (paused()) {
+			_needToReceive = true;
+			return;
+		}
 		auto lock = QWriteLocker(_data->haveReceivedMutex());
 		const auto messages = base::take(_data->haveReceivedMessages());
 		lock.unlock();

@@ -8,21 +8,26 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_cloud_themes.h"
 
 #include "api/api_premium.h"
+#include "apiwrap.h"
+#include "core/application.h" // OperaGram: applied cloud theme owner.
+#include "core/core_settings.h"
+#include "data/data_document.h"
+#include "data/data_document_media.h"
+#include "data/data_file_origin.h"
+#include "data/data_session.h"
+#include "lang/lang_keys.h"
+#include "main/main_account.h"
+#include "main/main_domain.h"
+#include "main/main_session.h"
+#include "media/view/media_view_open_common.h"
+#include "operagram/operagram_servers.h"
+#include "ui/boxes/confirm_box.h"
 #include "window/themes/window_theme.h"
-#include "window/themes/window_themes_chat.h"
-#include "window/themes/window_theme_preview.h"
 #include "window/themes/window_theme_editor_box.h"
+#include "window/themes/window_theme_preview.h"
+#include "window/themes/window_themes_chat.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
-#include "data/data_session.h"
-#include "data/data_document.h"
-#include "data/data_file_origin.h"
-#include "data/data_document_media.h"
-#include "main/main_session.h"
-#include "ui/boxes/confirm_box.h"
-#include "media/view/media_view_open_common.h"
-#include "lang/lang_keys.h"
-#include "apiwrap.h"
 
 namespace Data {
 namespace {
@@ -62,6 +67,44 @@ constexpr auto kGiftThemesLimit = 24;
 }
 
 bool IsTestingColors/* = false*/;
+
+// OperaGram: the applied cloud / emoji theme is app-wide, but its id belongs
+// to the server it came from. Only accounts on that server install, refresh
+// or re-resolve it; another server does not know the id (or has its own theme
+// with that emoticon). The owner is the active account's server when the
+// theme is first seen; a few recent ids are remembered ("id|scope" lines).
+constexpr auto kOperagramThemeOwnersPref = "operagram_cloud_theme_owners";
+constexpr auto kOperagramThemeOwnersLimit = 8;
+
+[[nodiscard]] bool OperagramOwnsCloudTheme(
+		not_null<Main::Session*> session,
+		uint64 id) {
+	if (!id || !Core::App().domain().started()) {
+		return true;
+	}
+	const auto scope = Operagram::ServerScopeKeyForAccount(
+		&session->account()).toUtf8();
+	auto &settings = Core::App().settings();
+	auto lines = settings.readPref<QByteArray>(
+		kOperagramThemeOwnersPref).split('\n');
+	const auto prefix = QByteArray::number(id) + '|';
+	for (const auto &line : lines) {
+		if (line.startsWith(prefix)) {
+			return (line.mid(prefix.size()) == scope);
+		}
+	}
+	const auto owner = Operagram::ServerScopeKeyForAccount(
+		&Core::App().activeAccount()).toUtf8();
+	lines.removeAll(QByteArray());
+	lines.push_front(prefix + owner);
+	while (lines.size() > kOperagramThemeOwnersLimit) {
+		lines.pop_back();
+	}
+	settings.writePref<QByteArray>(
+		kOperagramThemeOwnersPref,
+		lines.join('\n'));
+	return (owner == scope);
+}
 
 [[nodiscard]] Window::SessionController *ChatThemeWindow(
 		not_null<Main::Session*> session) {
@@ -291,6 +334,9 @@ void CloudThemes::install() {
 		return;
 	}
 	themeId = cloudId;
+	if (!OperagramOwnsCloudTheme(_session, cloudId)) {
+		return; // OperaGram: another server's theme.
+	}
 	using Flag = MTPaccount_InstallTheme::Flag;
 	const auto flags = (IsNightMode() ? Flag::f_dark : Flag(0))
 		| Flag::f_format
@@ -304,7 +350,11 @@ void CloudThemes::install() {
 }
 
 void CloudThemes::reloadCurrent() {
-	if (!needReload()) {
+	if (!OperagramOwnsCloudTheme(
+			_session,
+			Window::Theme::Background()->themeObject().cloud.id)) {
+		return; // OperaGram: refreshed only by the server it came from.
+	} else if (!needReload()) {
 		const auto &cloud = Window::Theme::Background()->themeObject().cloud;
 		if (!cloud.emoticon.isEmpty() && !cloud.settings.empty()) {
 			refreshChatThemes();
@@ -349,17 +399,18 @@ void CloudThemes::resolve(
 		not_null<Window::Controller*> controller,
 		const QString &slug,
 		const FullMsgId &clickFromMessageId) {
+	const auto sessionController = controller->sessionController();
 	_session->api().request(_resolveRequestId).cancel();
 	_resolveRequestId = _session->api().request(MTPaccount_GetTheme(
 		MTP_string(Format()),
 		MTP_inputThemeSlug(MTP_string(slug))
-	)).done([=](const MTPTheme &result) {
+	)).done(crl::guard(sessionController, [=](const MTPTheme &result) {
 		showPreview(controller, result);
-	}).fail([=](const MTP::Error &error) {
+	})).fail(crl::guard(sessionController, [=](const MTP::Error &error) {
 		if (error.type() == u"THEME_FORMAT_INVALID"_q) {
 			controller->show(Ui::MakeInformBox(tr::lng_theme_no_desktop()));
 		}
-	}).send();
+	})).send();
 }
 
 void CloudThemes::showPreview(
@@ -429,12 +480,15 @@ void CloudThemes::previewFromDocument(
 	if (!sessionController) {
 		return;
 	}
+	const auto weak = base::make_weak(sessionController);
 	const auto document = _session->data().document(cloud.documentId);
 	loadDocumentAndInvoke(_previewFrom, cloud, document, [=](
 			std::shared_ptr<Data::DocumentMedia> media) {
-		const auto document = media->owner();
-		using Open = Media::View::OpenRequest;
-		controller->openInMediaView(Open(sessionController, document, cloud));
+		if (const auto strong = weak.get()) {
+			const auto document = media->owner();
+			using Open = Media::View::OpenRequest;
+			strong->window().openInMediaView(Open(strong, document, cloud));
+		}
 	});
 }
 
@@ -843,6 +897,8 @@ void CloudThemes::checkAppliedChatTheme() {
 	const auto &cloud = object.cloud;
 	if (cloud.emoticon.isEmpty() || cloud.settings.empty()) {
 		return;
+	} else if (!OperagramOwnsCloudTheme(_session, cloud.id)) {
+		return; // OperaGram: not replaced by another server's version.
 	}
 	const auto fresh = themeForToken(cloud.emoticon);
 	if (!fresh) {

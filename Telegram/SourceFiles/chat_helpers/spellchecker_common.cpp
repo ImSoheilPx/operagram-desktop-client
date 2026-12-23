@@ -7,12 +7,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "chat_helpers/spellchecker_common.h"
 
-#ifndef TDESKTOP_DISABLE_SPELLCHECK
-
 #include "base/platform/base_platform_info.h"
 #include "base/weak_ptr.h"
 #include "base/zlib_help.h"
 #include "chat_helpers/spellchecker_locale_ids.h"
+#include "core/application.h"
+#include "core/core_settings.h"
+#include "core/version.h"
 #include "data/data_session.h"
 #include "lang/lang_instance.h"
 #include "lang/lang_keys.h"
@@ -24,9 +25,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "spellcheck/platform/platform_spellcheck.h"
 #include "spellcheck/spellcheck_utils.h"
 #include "spellcheck/spellcheck_value.h"
-#include "core/application.h"
-#include "core/core_settings.h"
-#include "core/version.h"
 
 #include <QtCore/QFileInfo>
 #include <QtCore/QJsonArray>
@@ -59,7 +57,20 @@ inline auto LWC(QLocale::Language language, QLocale::Country country) {
 	return (language * 1000) + country;
 }
 
+// Unlike the manifest, keeps the country of any language
+[[nodiscard]] int SystemDictionaryId(const QString &name) {
+	const auto locale = QLocale(name);
+	const auto language = locale.language();
+	return (locale.territory() == QLocale(language).territory())
+		? int(language)
+		: LWC(language, locale.territory());
+}
+
 inline auto LanguageFromLocale(QLocale loc) {
+	if (const auto exact = SystemDictionaryId(loc.name())
+		; IsSystemDictionary(exact)) {
+		return exact;
+	}
 	const auto locLang = loc.language();
 	return (ranges::contains(kLangsForLWC, locLang)
 		&& (loc.country() != QLocale::AnyCountry))
@@ -67,9 +78,22 @@ inline auto LanguageFromLocale(QLocale loc) {
 			: int(locLang);
 }
 
+[[nodiscard]] QString SystemDictionaryName(const QLocale &locale) {
+	auto result = locale.nativeLanguageName();
+	if (result.isEmpty()) {
+		result = QLocale::languageToString(locale.language());
+	}
+	result[0] = result[0].toUpper();
+	return (locale.territory() == QLocale(locale.language()).territory())
+		? result
+		: u"%1 (%2)"_q.arg(
+			result,
+			QLocale::territoryToString(locale.territory()));
+}
+
 constexpr auto kDictionariesManifestChannel = "tdhbcfiles"_cs;
 constexpr auto kDictionariesManifestPostId = 2949;
-constexpr auto kDictionariesRev = 1;
+constexpr auto kDictionariesRev = 2;
 
 // Runtime-loaded dictionaries manifest. Kept in memory only: fetched from
 // the pinned JSON post the first time something actually needs it
@@ -77,6 +101,9 @@ constexpr auto kDictionariesRev = 1;
 // install whose enabled dictionaries are all on disk never hits the net.
 std::vector<Dict> DictionariesList;
 rpl::event_stream<> DictionariesListChanged;
+// OperaGram: blob locations in a manifest point into its own server's channel,
+// so a list is only used with the session (server) that fetched it.
+base::weak_ptr<Main::Session> DictionariesListSession;
 
 void EnsurePath();
 
@@ -128,6 +155,7 @@ public:
 	explicit DictManifestLoader(base::weak_ptr<Main::Session> session);
 
 	void start();
+	[[nodiscard]] Main::Session *session() const;
 
 private:
 	void resolved(const MTPInputChannel &channel);
@@ -143,6 +171,10 @@ std::shared_ptr<DictManifestLoader> ActiveManifestLoader;
 
 DictManifestLoader::DictManifestLoader(base::weak_ptr<Main::Session> session)
 : _mtp(session) {
+}
+
+Main::Session *DictManifestLoader::session() const {
+	return _mtp.session().get();
 }
 
 void DictManifestLoader::start() {
@@ -201,17 +233,25 @@ void DictManifestLoader::apply(const QByteArray &bytes) {
 		return;
 	}
 	DictionariesList = std::move(parsed);
+	DictionariesListSession = _mtp.session();
 	DictionariesListChanged.fire({});
 }
 
 void DictManifestLoader::finish() {
-	crl::on_main([] {
-		ActiveManifestLoader.reset();
+	crl::on_main([raw = this] {
+		if (ActiveManifestLoader.get() == raw) {
+			ActiveManifestLoader.reset();
+		}
 	});
 }
 
+[[nodiscard]] bool DictionariesListFrom(not_null<Main::Session*> session) {
+	return !DictionariesList.empty()
+		&& (DictionariesListSession.get() == session);
+}
+
 void StartManifestRefresh(not_null<Main::Session*> session) {
-	if (ActiveManifestLoader) {
+	if (ActiveManifestLoader && ActiveManifestLoader->session() == session) {
 		return;
 	}
 	ActiveManifestLoader = std::make_shared<DictManifestLoader>(
@@ -228,12 +268,18 @@ rpl::lifetime ManifestPendingSubscription;
 void EnsureManifestThen(
 		not_null<Main::Session*> session,
 		Fn<void()> callback) {
-	if (!DictionariesList.empty()) {
+	if (DictionariesListFrom(session)) {
 		callback();
 		return;
 	}
 	const auto firstCaller = ManifestPending.empty();
-	ManifestPending.push_back(std::move(callback));
+	ManifestPending.push_back([=, weak = base::make_weak(session)] {
+		if (const auto strong = weak.get()) {
+			if (DictionariesListFrom(strong)) {
+				callback();
+			}
+		}
+	});
 	if (firstCaller) {
 		DictionariesListChanged.events(
 		) | rpl::take(1) | rpl::on_next([] {
@@ -276,7 +322,8 @@ void DownloadDictionaryInBackground(
 		not_null<Main::Session*> session,
 		int counter,
 		std::vector<int> langs,
-		Fn<void()> done = nullptr) {
+		Fn<void()> done = nullptr,
+		bool force = false) {
 	if (counter >= langs.size()) {
 		if (done) {
 			done();
@@ -301,9 +348,10 @@ void DownloadDictionaryInBackground(
 			}
 		}
 
-		DownloadDictionaryInBackground(session, counter, langs, done);
+		DownloadDictionaryInBackground(session, counter, langs, done, force);
 	};
-	if (DictionaryExists(id)) {
+	if (DictionaryExists(id)
+		&& !(force && IsSupportedLang(id) && !IsSystemDictionary(id))) {
 		destroyer();
 		return;
 	}
@@ -437,6 +485,7 @@ void ForceRefreshDictionaries(
 		if (DictionariesList.empty()) {
 			return;
 		}
+		Platform::Spellchecker::UpdateLanguages({});
 		DownloadDictionaryInBackground(session, 0, enabled, [=] {
 			Platform::Spellchecker::UpdateLanguages(
 				Core::App().settings().dictionariesEnabled());
@@ -445,6 +494,7 @@ void ForceRefreshDictionaries(
 			// so they don't hold the one-time revision back.
 			const auto complete = ranges::all_of(list, [](int id) {
 				return !IsSupportedLang(id)
+					|| IsSystemDictionary(id)
 					|| ranges::all_of(kDictExtensions, [&](const auto ext) {
 						const auto name = Spellchecker::LocaleFromLangId(id)
 							.name();
@@ -457,7 +507,7 @@ void ForceRefreshDictionaries(
 				WriteDictionariesRev();
 			}
 			then();
-		});
+		}, true);
 	}));
 }
 
@@ -525,12 +575,25 @@ void DictLoader::fail() {
 	destroy();
 }
 
-std::vector<Dict> Dictionaries() {
-	return DictionariesList;
+std::vector<Dict> Dictionaries(not_null<Main::Session*> session) {
+	return DictionariesListFrom(session)
+		? DictionariesList
+		: std::vector<Dict>();
 }
 
 rpl::producer<> DictionariesChanged() {
 	return DictionariesListChanged.events();
+}
+
+std::vector<Dict> DictionariesFromSystem() {
+	auto result = std::vector<Dict>();
+	for (const auto &name : SystemDictionaries()) {
+		auto dict = Dict();
+		dict.id = SystemDictionaryId(name);
+		dict.name = SystemDictionaryName(QLocale(name));
+		result.push_back(std::move(dict));
+	}
+	return result;
 }
 
 void RefreshDictionariesManifest(not_null<Main::Session*> session) {
@@ -586,7 +649,7 @@ bool UnpackDictionary(const QString &path, int langId) {
 	return true;
 }
 
-bool DictionaryExists(int langId) {
+bool DictionaryDownloaded(int langId) {
 	if (!langId) {
 		return true;
 	}
@@ -595,6 +658,17 @@ bool DictionaryExists(int langId) {
 		const auto name = Spellchecker::LocaleFromLangId(langId).name();
 		return !QFile(folder + name + '.' + ext).exists();
 	});
+}
+
+bool IsSystemDictionary(int langId) {
+	return ranges::contains(
+		SystemDictionaries(),
+		langId,
+		SystemDictionaryId);
+}
+
+bool DictionaryExists(int langId) {
+	return DictionaryDownloaded(langId) || IsSystemDictionary(langId);
 }
 
 bool RemoveDictionary(int langId) {
@@ -609,7 +683,7 @@ bool RemoveDictionary(int langId) {
 		return false;
 	}
 	RemoveDictionaryFiles(folder);
-	return !DictionaryExists(langId);
+	return !DictionaryDownloaded(langId);
 }
 
 rpl::producer<QString> ButtonManageDictsState(
@@ -641,6 +715,7 @@ rpl::producer<QString> ButtonManageDictsState(
 		rpl::merge(
 			Spellchecker::SupportedScriptsChanged(),
 			Spellchecker::DictionariesChanged(),
+			Spellchecker::SystemDictionariesChanged(),
 			Core::App().settings().dictionariesEnabledChanges(
 			) | rpl::to_empty,
 			Core::App().settings().spellcheckerEnabledChanges(
@@ -654,7 +729,8 @@ std::vector<int> DefaultLanguages() {
 
 	const auto append = [&](const auto loc) {
 		const auto l = LanguageFromLocale(loc);
-		if (!ranges::contains(langs, l) && IsSupportedLang(l)) {
+		if (!ranges::contains(langs, l)
+			&& (IsSupportedLang(l) || IsSystemDictionary(l))) {
 			langs.push_back(l);
 		}
 	};
@@ -809,5 +885,3 @@ void Start(not_null<Main::Session*> session) {
 }
 
 } // namespace Spellchecker
-
-#endif // !TDESKTOP_DISABLE_SPELLCHECK

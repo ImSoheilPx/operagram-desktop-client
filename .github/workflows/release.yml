@@ -5,7 +5,11 @@ on:
       version:
         description: Release tag
         required: true
-        default: v0.1.2
+        default: v0.1.3
+      macos:
+        description: Build the universal macOS package using the configured Telegram API credentials
+        type: boolean
+        default: false
       linux_run:
         description: Optional previous Linux run to reuse without source changes
         required: false
@@ -40,7 +44,7 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android
           sudo apt-get update
-          sudo apt-get install -y python3-jinja2
+          sudo apt-get install -y python3-jinja2 rpm
       - uses: docker/setup-buildx-action@v3
         with:
           buildkitd-config-inline: |
@@ -76,6 +80,8 @@ jobs:
           cp out-docker/Release/OperaGram release/OperaGram
           bash package-deb-linux.sh release/OperaGram
           cp operagram-desktop_*_amd64.deb release/OperaGram.deb
+          bash package-rpm-linux.sh release/OperaGram
+          cp operagram-desktop-*.x86_64.rpm release/OperaGram.rpm
           tar -czf release/OperaGram-linux-x64.tar.gz -C release OperaGram -C "$GITHUB_WORKSPACE" install-linux.sh LICENSE
           file release/OperaGram
           test -s release/OperaGram.deb
@@ -179,6 +185,15 @@ jobs:
           if ($version.FileVersion -ne $expected -or $version.ProductVersion -ne $expected) {
             throw "Unexpected Windows resource version $($version.FileVersion) / $($version.ProductVersion)"
           }
+      - name: Package per-user Windows installer
+        shell: pwsh
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'
+          if (!(Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          D:/og/tdesktop/scripts/build-windows-installer.ps1 -Exe release/OperaGram.exe -Release $env:OPERAGRAM_BUILD -OutDir release
       - uses: actions/upload-artifact@v4
         with:
           name: windows
@@ -216,9 +231,36 @@ jobs:
           name: linux-reused
           path: release/*
           if-no-files-found: error
+  macos:
+    if: inputs.macos
+    runs-on: macos-15
+    timeout-minutes: 360
+    env:
+      OPERAGRAM_BUILD_MONITOR: '0'
+      OPERAGRAM_BUILD_JOBS: '2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Build universal macOS client
+        env:
+          VERSION: ${{ inputs.version }}
+          TDESKTOP_API_ID: ${{ secrets.TDESKTOP_API_ID }}
+          TDESKTOP_API_HASH: ${{ secrets.TDESKTOP_API_HASH }}
+        run: |
+          [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          export OPERAGRAM_BUILD="${VERSION#v}"
+          bash scripts/build-mac.sh --release --no-monitor
+          mkdir release
+          cp out/package/OperaGram-macos.dmg out/package/OperaGram-macos.zip release/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: release/*
+          if-no-files-found: error
   publish:
-    needs: [linux, windows, linux-reuse]
-    if: always() && needs.windows.result == 'success' && (needs.linux.result == 'success' || needs['linux-reuse'].result == 'success')
+    needs: [linux, windows, linux-reuse, macos]
+    if: always() && needs.windows.result == 'success' && (needs.linux.result == 'success' || needs['linux-reuse'].result == 'success') && (!inputs.macos || needs.macos.result == 'success')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -236,4 +278,4 @@ jobs:
         run: |
           cd release
           sha256sum * > SHA256SUMS
-          gh release create "$VERSION" ./* --target "$COMMIT" --title "OperaGram $VERSION" --notes 'Improve GitHub update checks, Windows file version metadata, branded QR codes, and OperaGram links.'
+          gh release create "$VERSION" ./* --target "$COMMIT" --title "OperaGram $VERSION" --notes 'Update the desktop platform, server selection, Premium and Stars support, packaged updates, and native installers.'

@@ -169,7 +169,17 @@ CloudManager::CloudManager(Instance &langpack)
 		_lastServerScope = scope;
 		*mtpLifetime = account->mtpMainSessionValue(
 		) | rpl::on_next([=](not_null<MTP::Instance*> instance) {
+			// A server picked in the intro restarts MTP on the same account.
+			const auto scope = Operagram::AccountUsesTelegramServer(account)
+				? QString()
+				: Operagram::ServerScopeKeyForAccount(account);
+			const auto serverChanged = _lastServerScope
+				&& (*_lastServerScope != scope);
+			_lastServerScope = scope;
 			_api.emplace(instance);
+			if (!scope.isEmpty()) {
+				requestProductCopy();
+			}
 			if (serverChanged) {
 				requestLangPackDifference(Pack::Current, true);
 				requestLangPackDifference(Pack::Base, true);
@@ -219,6 +229,26 @@ mtpRequestId CloudManager::packRequestId(Pack pack) const {
 	return (pack != Pack::Base)
 		? _langPackRequestId
 		: _langPackBaseRequestId;
+}
+
+void CloudManager::requestProductCopy() {
+	_api->request(base::take(_productCopyRequestId)).cancel();
+	const auto code = _langpack.cloudLangCode(Pack::Current);
+	if (_langpack.isCustom() || code.isEmpty()) {
+		return;
+	}
+	_productCopyRequestId = _api->request(MTPlangpack_GetStrings(
+		MTP_string(CloudLangPackName()),
+		MTP_string(code),
+		MTP_vector<MTPstring>(Instance::ProductCopyKeysRequest())
+	)).done([=](const MTPVector<MTPLangPackString> &result) {
+		_productCopyRequestId = 0;
+		if (_langpack.cloudLangCode(Pack::Current) == code) {
+			_langpack.applyProductCopy(result);
+		}
+	}).fail([=] {
+		_productCopyRequestId = 0;
+	}).send();
 }
 
 void CloudManager::requestLangPackDifference(Pack pack, bool force) {
@@ -290,6 +320,11 @@ void CloudManager::setCurrentVersions(int version, int baseVersion) {
 	};
 	check(Pack::Current, version);
 	check(Pack::Base, baseVersion);
+}
+
+bool CloudManager::isActiveInstance(
+		not_null<const MTP::Instance*> instance) const {
+	return _api && (&_api->instance() == instance.get());
 }
 
 void CloudManager::applyLangPackDifference(
@@ -399,6 +434,9 @@ void CloudManager::applyLangPackData(
 		requestLangPackDifference(pack);
 	} else if (!data.vstrings().v.isEmpty()) {
 		_langpack.applyDifference(pack, data);
+		if (_lastServerScope && _lastServerScope->isEmpty()) {
+			_langpack.resetOfficialTelegramProductCopy();
+		}
 		Local::writeLangPack();
 	} else if (_restartAfterSwitch) {
 		Local::writeLangPack();

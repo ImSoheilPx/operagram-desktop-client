@@ -19,27 +19,29 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "main/main_app_config.h"
 #include "main/main_session.h"
-#include "settings/settings_common.h"
+#include "operagram/operagram_product_names.h"
 #include "settings/sections/settings_premium.h"
-#include "settings/settings_privacy_controllers.h"
 #include "settings/sections/settings_privacy_security.h"
+#include "settings/settings_common.h"
+#include "settings/settings_privacy_controllers.h"
 #include "ui/boxes/peer_qr_box.h"
 #include "ui/controls/invite_link_buttons.h"
 #include "ui/controls/invite_link_label.h"
 #include "ui/effects/premium_graphics.h"
 #include "ui/layers/generic_box.h"
-#include "ui/painter.h"
 #include "ui/text/format_values.h"
 #include "ui/text/text_utilities.h"
 #include "ui/toast/toast.h"
-#include "ui/vertical_list.h"
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/checkbox.h"
 #include "ui/widgets/continuous_sliders.h"
 #include "ui/widgets/popup_menu.h"
 #include "ui/widgets/shadow.h"
 #include "ui/wrap/slide_wrap.h"
+#include "ui/painter.h"
+#include "ui/vertical_list.h"
 #include "window/window_session_controller.h"
+
 #include "styles/style_chat_helpers.h"
 #include "styles/style_info.h"
 #include "styles/style_layers.h"
@@ -130,6 +132,8 @@ void CreateRadiobuttonLock(
 	}, lock->lifetime());
 }
 
+} // namespace
+
 void AddPremiumRequiredRow(
 		not_null<Ui::RpWidget*> widget,
 		not_null<Main::Session*> session,
@@ -155,6 +159,8 @@ void AddPremiumRequiredRow(
 		}
 	}, row->lifetime());
 }
+
+namespace {
 
 class PrivacyExceptionsBoxController : public ChatsListBoxController {
 public:
@@ -197,7 +203,7 @@ struct RowSelectionChange {
 
 class SpecialRow final : public PeerListRow {
 public:
-	explicit SpecialRow(SpecialRowType type);
+	SpecialRow(SpecialRowType type, not_null<Main::Session*> session);
 
 	QString generateName() override;
 	QString generateShortName() override;
@@ -229,12 +235,16 @@ private:
 
 };
 
-SpecialRow::SpecialRow(SpecialRowType type)
+SpecialRow::SpecialRow(
+	SpecialRowType type,
+	not_null<Main::Session*> session)
 : PeerListRow((type == SpecialRowType::Premiums)
 	? kPremiumsRowId
 	: kMiniAppsRowId) {
 	setCustomStatus((id() == kPremiumsRowId)
-		? tr::lng_edit_privacy_premium_status(tr::now)
+		? Operagram::RewriteProductNames(
+			session,
+			tr::lng_edit_privacy_premium_status(tr::now))
 		: tr::lng_edit_privacy_miniapps_status(tr::now));
 }
 
@@ -271,7 +281,8 @@ Main::Session &TypesController::session() const {
 }
 
 void TypesController::prepare() {
-	delegate()->peerListAppendRow(std::make_unique<SpecialRow>(_type));
+	delegate()->peerListAppendRow(
+		std::make_unique<SpecialRow>(_type, _session));
 	delegate()->peerListRefreshRows();
 }
 
@@ -1108,8 +1119,9 @@ void EditMessagesPrivacyBox(
 	const auto toast = std::make_shared<WeakToast>();
 	const auto showToast = [=] {
 		auto link = tr::link(
-			tr::semibold(
-				tr::lng_messages_privacy_premium_link(tr::now)));
+			tr::semibold(Operagram::RewriteProductNames(
+				&controller->session(),
+				tr::lng_messages_privacy_premium_link(tr::now))));
 		(*toast) = controller->showToast({
 			.text = tr::lng_messages_privacy_premium(
 				tr::now,
@@ -1153,7 +1165,9 @@ void EditMessagesPrivacyBox(
 		Ui::AddSkip(inner);
 		Settings::AddButtonWithIcon(
 			inner,
-			tr::lng_messages_privacy_premium_button(),
+			Operagram::RewriteProductNames(
+				session,
+				tr::lng_messages_privacy_premium_button()),
 			st::messagePrivacySubscribe,
 			{ .icon = &st::menuBlueIconPremium }
 		)->setClickedCallback([=] {
@@ -1162,7 +1176,11 @@ void EditMessagesPrivacyBox(
 				u"noncontact_peers_require_premium"_q);
 		});
 		Ui::AddSkip(inner);
-		Ui::AddDividerText(inner, tr::lng_messages_privacy_premium_about());
+		Ui::AddDividerText(
+			inner,
+			Operagram::RewriteProductNames(
+				session,
+				tr::lng_messages_privacy_premium_about()));
 		box->addButton(tr::lng_about_done(), [=] {
 			box->closeBox();
 		});

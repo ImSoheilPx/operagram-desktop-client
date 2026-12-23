@@ -80,6 +80,13 @@ public:
 	void applyDifference(
 		Pack pack,
 		const MTPDlangPackDifference &difference);
+	// OperaGram: drops the official Telegram pack's values for the keys
+	// that describe the app itself (intro hero line, About box), so the
+	// client's own text shows on Telegram accounts. Returns true when a
+	// value was dropped.
+	bool resetOfficialTelegramProductCopy();
+	[[nodiscard]] static QVector<MTPstring> ProductCopyKeysRequest();
+	void applyProductCopy(const MTPVector<MTPLangPackString> &strings);
 	static std::map<ushort, QString> ParseStrings(
 		const MTPVector<MTPLangPackString> &strings);
 

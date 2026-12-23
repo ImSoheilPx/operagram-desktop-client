@@ -143,28 +143,51 @@ void DeleteMyModules() {
 		return;
 	}
 	const auto modules = exe.substr(0, last + 1) + L"modules";
-	const auto deleteOne = [&](const wchar_t *name, const wchar_t *arch) {
-		const auto path = modules + L'\\' + arch + L'\\' + name;
-		DeleteFile(path.c_str());
-	};
-	const auto deleteBoth = [&](const wchar_t *name) {
-		deleteOne(name, L"x86");
-		deleteOne(name, L"x64");
-	};
-	const auto removeOne = [&](const std::wstring &name) {
-		const auto path = modules + L'\\' + name;
-		RemoveDirectory(path.c_str());
-	};
-	const auto removeBoth = [&](const std::wstring &name) {
-		removeOne(L"x86\\" + name);
-		removeOne(L"x64\\" + name);
-	};
-	deleteBoth(L"d3d\\d3dcompiler_47.dll");
-
-	removeBoth(L"d3d");
-	removeOne(L"x86");
-	removeOne(L"x64");
+	for (const auto arch : { L"x86", L"x64", L"arm64" }) {
+		const auto folder = modules + L'\\' + arch;
+		DeleteFile((folder + L"\\d3d\\d3dcompiler_47.dll").c_str());
+		DeleteFile((folder + L"\\TelegramWidgetHelper.exe").c_str());
+		RemoveDirectory((folder + L"\\d3d").c_str());
+		RemoveDirectory(folder.c_str());
+	}
 	RemoveDirectory(modules.c_str());
+}
+
+void DeleteMyStartLogs() {
+	Logs::closeMain();
+	for (auto i = 0; i != 10; ++i) {
+		QFile::remove(cWorkingDir() + u"log_start%1.txt"_q.arg(i));
+	}
+}
+
+// OperaGram: older builds named the link Telegram.lnk, which is Telegram
+// Desktop's own name, so only a Telegram.lnk that starts this exe is ours.
+void RemoveLegacyAppLink(const QString &folder) {
+	const auto lnk = folder + u"\\Telegram.lnk"_q;
+	if (!QFile::exists(lnk)) {
+		return;
+	}
+	const auto shellLink = base::WinRT::TryCreateInstance<IShellLink>(
+		CLSID_ShellLink);
+	if (!shellLink) {
+		return;
+	}
+	const auto persistFile = shellLink.try_as<IPersistFile>();
+	const auto path = lnk.toStdWString();
+	if (!persistFile
+		|| !SUCCEEDED(persistFile->Load(path.c_str(), STGM_READ))) {
+		return;
+	}
+	WCHAR target[MAX_PATH] = { 0 };
+	if (!SUCCEEDED(shellLink->GetPath(target, MAX_PATH, nullptr, 0))) {
+		return;
+	}
+	const auto exe = QDir::toNativeSeparators(cExeDir() + cExeName());
+	if (QString::fromWCharArray(target).compare(
+			exe,
+			Qt::CaseInsensitive) == 0) {
+		QFile::remove(lnk);
+	}
 }
 
 bool ManageAppLink(
@@ -195,10 +218,9 @@ bool ManageAppLink(
 		}
 		return false;
 	}
-	const auto lnk = QString::fromWCharArray(startupFolder)
-		+ '\\'
-		+ AppFile.utf16()
-		+ u".lnk"_q;
+	const auto folder = QString::fromWCharArray(startupFolder);
+	RemoveLegacyAppLink(folder);
+	const auto lnk = folder + u"\\OperaGram.lnk"_q;
 	if (!create) {
 		QFile::remove(lnk);
 		return true;
@@ -272,6 +294,7 @@ void psDoCleanup() {
 		psSendToMenu(false, true);
 		AppUserModelId::CleanupShortcut();
 		DeleteMyModules();
+		DeleteMyStartLogs();
 	} catch (...) {
 	}
 }
@@ -483,8 +506,8 @@ void AutostartToggle(bool enabled, Fn<void(bool)> done) {
 		silent,
 		FOLDERID_Startup,
 		L"-autostart",
-		L"Telegram autorun link.\n"
-		"You can disable autorun in Telegram settings.");
+		L"OperaGram autorun link.\n"
+		"You can disable autorun in OperaGram settings.");
 	if (done) {
 		done(enabled && success);
 	}
@@ -760,6 +783,67 @@ QString LocalizedCurrencyName(
 		: QString(reinterpret_cast<const QChar*>(name), length);
 }
 
+CoreCounts CountCores() {
+	using Info = SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX;
+	auto size = DWORD();
+	if (GetLogicalProcessorInformationEx(RelationProcessorCore, nullptr, &size)
+		|| GetLastError() != ERROR_INSUFFICIENT_BUFFER) {
+		return {};
+	}
+	auto buffer = std::vector<std::byte>(size);
+	if (!GetLogicalProcessorInformationEx(
+			RelationProcessorCore,
+			reinterpret_cast<Info*>(buffer.data()),
+			&size)) {
+		return {};
+	}
+	auto fastest = -1;
+	auto result = CoreCounts();
+	for (auto offset = DWORD(); offset < size;) {
+		const auto info = reinterpret_cast<const Info*>(
+			buffer.data() + offset);
+		if (!info->Size || info->Size > size - offset) {
+			break;
+		} else if (info->Relationship == RelationProcessorCore) {
+			const auto efficiency = int(info->Processor.EfficiencyClass);
+			++result.physical;
+			if (efficiency > fastest) {
+				fastest = efficiency;
+				result.performance = 1;
+			} else if (efficiency == fastest) {
+				++result.performance;
+			}
+		}
+		offset += info->Size;
+	}
+	return result;
+}
+
+std::vector<QString> KeyboardLanguages() {
+	auto result = std::vector<QString>();
+	const auto add = [&](HKL layout) {
+		WCHAR name[LOCALE_NAME_MAX_LENGTH] = { 0 };
+		const auto length = LCIDToLocaleName(
+			MAKELCID(LOWORD(layout), SORT_DEFAULT),
+			name,
+			LOCALE_NAME_MAX_LENGTH,
+			0);
+		if (length > 1) {
+			result.push_back(QString::fromWCharArray(name, length - 1));
+		}
+	};
+	add(GetKeyboardLayout(0));
+	const auto count = GetKeyboardLayoutList(0, nullptr);
+	if (count > 0) {
+		auto list = std::vector<HKL>(count);
+		list.resize(GetKeyboardLayoutList(count, list.data()));
+		for (const auto layout : list) {
+			add(layout);
+		}
+	}
+	return result;
+}
+
 void LaunchMaps(const Data::LocationPoint &point, Fn<void()> fail) {
 	const auto aar = base::WinRT::TryCreateInstance<
 		IApplicationAssociationRegistration
@@ -798,11 +882,11 @@ void psSendToMenu(bool send, bool silent) {
 		silent,
 		FOLDERID_SendTo,
 		L"--",
-		L"Telegram send to link.\n"
-		"You can disable send to menu item in Telegram settings.");
+		L"OperaGram send to link.\n"
+		"You can disable send to menu item in OperaGram settings.");
 }
 
-// Stub while we still support Windows 7.
+// Stubs while we still support Windows 7.
 extern "C" {
 
 STDAPI GetDpiForMonitor(
@@ -812,6 +896,14 @@ STDAPI GetDpiForMonitor(
 		_Out_ UINT *dpiY) {
 	return Dlls::GetDpiForMonitor
 		? Dlls::GetDpiForMonitor(hmonitor, dpiType, dpiX, dpiY)
+		: E_FAIL;
+}
+
+STDAPI GetScaleFactorForMonitor(
+		_In_ HMONITOR hMon,
+		_Out_ DEVICE_SCALE_FACTOR *pScale) {
+	return Dlls::GetScaleFactorForMonitor
+		? Dlls::GetScaleFactorForMonitor(hMon, pScale)
 		: E_FAIL;
 }
 

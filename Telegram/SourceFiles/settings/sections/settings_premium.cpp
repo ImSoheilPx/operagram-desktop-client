@@ -7,6 +7,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "settings/sections/settings_premium.h"
 
+#include "api/api_premium.h"
+#include "apiwrap.h"
+#include "base/unixtime.h"
 #include "boxes/premium_preview_box.h"
 #include "boxes/sticker_set_box.h"
 #include "chat_helpers/stickers_lottie.h" // LottiePlayerFromDocument.
@@ -14,33 +17,32 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/click_handler_types.h"
 #include "core/local_url_handlers.h" // Core::TryConvertUrlToLocal.
 #include "core/ui_integration.h" // TextContext.
+#include "data/stickers/data_custom_emoji.h" // SerializeCustomEmojiId.
+#include "data/stickers/data_stickers.h"
 #include "data/data_document.h"
 #include "data/data_document_media.h"
 #include "data/data_emoji_statuses.h"
 #include "data/data_peer_values.h"
 #include "data/data_session.h"
-#include "data/stickers/data_custom_emoji.h" // SerializeCustomEmojiId.
-#include "data/stickers/data_stickers.h"
 #include "history/view/media/history_view_sticker.h" // EmojiSize.
 #include "history/view/media/history_view_sticker_player.h"
-#include "info/info_wrap_widget.h" // Info::Wrap.
 #include "info/profile/info_profile_values.h"
 #include "info/settings/info_settings_widget.h" // SectionCustomTopBarData.
+#include "info/info_wrap_widget.h" // Info::Wrap.
 #include "lang/lang_keys.h"
 #include "main/main_app_config.h"
 #include "main/main_session.h"
+#include "operagram/operagram_product_names.h"
 #include "settings/sections/settings_main.h"
 #include "settings/sections/settings_premium_common.h"
 #include "settings/settings_builder.h"
 #include "settings/settings_common_session.h"
-#include "ui/abstract_button.h"
-#include "ui/basic_click_handlers.h"
+#include "ui/controls/swipe_handler.h"
+#include "ui/controls/swipe_handler_data.h"
 #include "ui/effects/gradient.h"
 #include "ui/effects/premium_graphics.h"
 #include "ui/effects/premium_stars_colored.h"
 #include "ui/effects/premium_top_bar.h"
-#include "ui/controls/swipe_handler.h"
-#include "ui/controls/swipe_handler_data.h"
 #include "ui/layers/generic_box.h"
 #include "ui/text/format_values.h"
 #include "ui/text/text_utilities.h"
@@ -52,24 +54,25 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/wrap/padding_wrap.h"
 #include "ui/wrap/slide_wrap.h"
 #include "ui/wrap/vertical_layout.h"
+#include "ui/abstract_button.h"
+#include "ui/basic_click_handlers.h"
 #include "ui/new_badges.h"
-#include "ui/painter.h"
 #include "ui/power_saving.h"
 #include "ui/vertical_list.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
 #include "window/window_session_controller_link_info.h"
-#include "base/unixtime.h"
-#include "apiwrap.h"
-#include "api/api_premium.h"
+
 #include "styles/style_chat_helpers.h"
-#include "styles/style_menu_icons.h"
-#include "styles/style_premium.h"
 #include "styles/style_info.h"
 #include "styles/style_layers.h"
+#include "styles/style_menu_icons.h"
+#include "styles/style_premium.h"
 #include "styles/style_settings.h"
 #include "styles/style_settings_premium.h"
 #include "styles/style_widgets.h"
+
+#include <QtGui/QPainter>
 
 namespace Settings {
 namespace {
@@ -218,7 +221,7 @@ struct Data {
 } // namespace Ref
 
 struct Entry {
-	const style::icon *icon;
+	const style::icon *icon = nullptr;
 	rpl::producer<QString> title;
 	rpl::producer<QString> description;
 	PremiumFeature section = PremiumFeature::DoubleLimits;
@@ -480,7 +483,6 @@ using Order = std::vector<QString>;
 				tr::lng_premium_summary_subtitle_ai_compose(),
 				tr::lng_premium_summary_about_ai_compose(),
 				PremiumFeature::AiCompose,
-				true,
 			},
 		},
 		{
@@ -490,7 +492,6 @@ using Order = std::vector<QString>;
 				tr::lng_premium_summary_subtitle_rich_formatting(),
 				tr::lng_premium_summary_about_rich_formatting(),
 				PremiumFeature::RichFormatting,
-				true,
 			},
 		},
 	};
@@ -681,7 +682,8 @@ private:
 		not_null<Window::SessionController*> controller);
 	void updateAbout(
 		DocumentData *document,
-		const TextWithEntities &about) const;
+		const TextWithEntities &about,
+		not_null<Window::SessionController*> controller) const;
 
 	TopBarWithStickerType _type = TopBarWithStickerType::EmojiStatus;
 	object_ptr<Ui::RpWidget> _content;
@@ -741,7 +743,7 @@ TopBarWithSticker::TopBarWithSticker(
 	.widget = object_ptr<Ui::RpWidget>(this),
 	.text = Ui::Text::String(
 		st::boxTitle.style,
-		tr::lng_premium_summary_title(tr::now)),
+		Operagram::PremiumName(&controller->session())),
 }) {
 	_starRect = TopBarAbstract::starRect(1., 1.);
 
@@ -782,7 +784,7 @@ TopBarWithSticker::TopBarWithSticker(
 		}
 
 		updateTitle(document, { name }, controller);
-		updateAbout(document, about);
+		updateAbout(document, about, controller);
 
 		auto event = QResizeEvent(size(), size());
 		resizeEvent(&event);
@@ -869,7 +871,7 @@ TopBarWithSticker::TopBarWithSticker(
 
 	_smallTop.widget->paintRequest(
 	) | rpl::on_next([=] {
-		Painter p(_smallTop.widget);
+		auto p = QPainter(_smallTop.widget);
 
 		p.setOpacity(_smallTop.animation.value(_smallTop.shown ? 1. : 0.));
 		TopBarAbstract::paintEdges(p);
@@ -904,12 +906,13 @@ void TopBarWithSticker::updateTitle(
 	if (_type == TopBarWithStickerType::PremiumGift) {
 		return _title->setMarkedText(name);
 	} else if (!document) {
-		return _title->setMarkedText(
+		return _title->setMarkedText(Operagram::RewriteProductNames(
+			&controller->session(),
 			tr::lng_premium_summary_user_title(
 				tr::now,
 				lt_user,
 				std::move(name),
-				tr::marked));
+				tr::marked)));
 	}
 	const auto stickerInfo = document->sticker();
 	if (!stickerInfo) {
@@ -968,14 +971,17 @@ void TopBarWithSticker::updateTitle(
 
 void TopBarWithSticker::updateAbout(
 		DocumentData *document,
-		const TextWithEntities &about) const {
-	_about->setMarkedText((_type == TopBarWithStickerType::PremiumGift)
-		? about
-		: (document
-			? tr::lng_premium_emoji_status_about
-			: tr::lng_premium_summary_user_about)(
-				tr::now,
-				tr::rich));
+		const TextWithEntities &about,
+		not_null<Window::SessionController*> controller) const {
+	_about->setMarkedText(Operagram::RewriteProductNames(
+		&controller->session(),
+		(_type == TopBarWithStickerType::PremiumGift)
+			? about
+			: (document
+				? tr::lng_premium_emoji_status_about
+				: tr::lng_premium_summary_user_about)(
+					tr::now,
+					tr::rich)));
 }
 
 void TopBarWithSticker::setPaused(bool paused) {
@@ -1154,7 +1160,9 @@ void AddSummaryPremium(
 		const auto [button, icon] = AddPremiumSummaryRow(
 			content,
 			std::move(entry.title),
-			std::move(entry.description),
+			Operagram::RewriteProductNames(
+				&controller->session(),
+				std::move(entry.description)),
 			entry.newBadge);
 
 		const auto section = entry.section;
@@ -1275,7 +1283,7 @@ Premium::Premium(
 }
 
 rpl::producer<QString> Premium::title() {
-	return tr::lng_premium_summary_title();
+	return Operagram::PremiumNameValue(&controller()->session());
 }
 
 bool Premium::hasFlexibleTopBar() const {
@@ -1326,12 +1334,13 @@ void Premium::setupContent() {
 
 base::weak_qptr<Ui::RpWidget> Premium::createPinnedToTop(
 		not_null<QWidget*> parent) {
+	const auto session = &controller()->session();
 	auto title = controller()->session().premium()
-		? tr::lng_premium_summary_title()
+		? Operagram::PremiumNameValue(session)
 		: rpl::conditional(
 			Data::AmPremiumValue(&controller()->session()),
 			tr::lng_premium_summary_title_subscribed(),
-			tr::lng_premium_summary_title());
+			Operagram::PremiumNameValue(session));
 	auto about = [&]() -> rpl::producer<TextWithEntities> {
 		const auto gift = Ref::Gift::Parse(_state->ref);
 		if (gift) {
@@ -1357,6 +1366,7 @@ base::weak_qptr<Ui::RpWidget> Premium::createPinnedToTop(
 			controller()->session().api().premium().statusTextValue(),
 			tr::lng_premium_summary_top_about(tr::rich));
 	}();
+	about = Operagram::RewriteProductNames(session, std::move(about));
 
 	const auto emojiStatusData = Ref::EmojiStatus::Parse(_state->ref);
 	const auto premiumGiftData = Ref::PremiumGift::Parse(_state->ref);
@@ -1394,10 +1404,12 @@ base::weak_qptr<Ui::RpWidget> Premium::createPinnedToTop(
 				TopBarWithStickerArgs{
 					.stickerValue = rpl::single(premiumGift),
 					.nameValue = tr::lng_gift_premium_title(),
-					.aboutValue = tr::lng_gift_premium_text(
-						lt_count,
-						rpl::single(premiumGiftData.perUserTotal * 1.),
-						tr::rich),
+					.aboutValue = Operagram::RewriteProductNames(
+						session,
+						tr::lng_gift_premium_text(
+							lt_count,
+							rpl::single(premiumGiftData.perUserTotal * 1.),
+							tr::rich)),
 					.type = TopBarWithStickerType::PremiumGift,
 				},
 				_showFinished.events());
@@ -1654,7 +1666,7 @@ void ShowPremium(
 		const QString &ref) {
 	controller->window().activate();
 	if (!controller->session().premiumPossible()) {
-		controller->show(Box(PremiumUnavailableBox));
+		controller->show(Box(PremiumUnavailableBox, &controller->session()));
 		return;
 	}
 	controller->setPremiumRef(ref);

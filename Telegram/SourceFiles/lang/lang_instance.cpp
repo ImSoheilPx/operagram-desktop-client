@@ -11,6 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/serialize_common.h"
 #include "storage/localstorage.h"
 #include "ui/boxes/confirm_box.h"
+#include "ui/text/text_utilities.h"
 #include "lang/lang_file_parser.h"
 #include "lang/lang_tag.h" // kTextCommandLangTag.
 #include "base/platform/base_platform_info.h"
@@ -27,6 +28,22 @@ constexpr auto kSerializeVersion = 1;
 constexpr auto kCloudLangPackName = "tdesktop"_cs;
 constexpr auto kCustomLanguage = "#custom"_cs;
 constexpr auto kLangValuesLimit = 20000;
+
+// OperaGram: lines about the app itself. A cached pack may hold Telegram's
+// or an outdated copy of them, so only a fresh value from a server counts.
+const char *const kProductCopyKeys[] = {
+	"lng_intro_about",
+	"lng_about_text1",
+};
+
+[[nodiscard]] bool IsProductCopyKey(const QByteArray &key) {
+	for (const auto k : kProductCopyKeys) {
+		if (key == k) {
+			return true;
+		}
+	}
+	return false;
+}
 
 std::vector<QString> PrepareDefaultValues() {
 	auto result = std::vector<QString>();
@@ -543,7 +560,9 @@ void Instance::fillFromSerialized(
 	_customFileContent = customFileContent;
 	LOG(("Lang Info: Loaded cached, keys: %1").arg(nonDefaultValuesCount));
 	for (auto i = 0, count = nonDefaultValuesCount * 2; i != count; i += 2) {
-		applyValue(nonDefaultStrings[i], nonDefaultStrings[i + 1]);
+		if (!IsProductCopyKey(nonDefaultStrings[i])) {
+			applyValue(nonDefaultStrings[i], nonDefaultStrings[i + 1]);
+		}
 	}
 	updatePluralRules();
 	updateChoosingStickerReplacement();
@@ -571,6 +590,7 @@ void Instance::fillFromCustomContent(
 	_pluralId = PluralCodeForCustom(absolutePath, relativePath);
 	_name = _nativeName = QString();
 	loadFromCustomContent(absolutePath, relativePath, content);
+	updatePluralRules();
 	updateChoosingStickerReplacement();
 
 	_idChanges.fire_copy(_id);
@@ -740,10 +760,51 @@ namespace {
 	return (key == "lng_open_from_tray")
 		|| (key == "lng_quit_from_tray")
 		|| (key == "lng_mac_menu_show")
-		|| (key == "lng_update_telegram");
+		|| (key == "lng_update_telegram")
+		|| (key == "lng_settings_add_sendto");
 }
 
 } // namespace
+
+QVector<MTPstring> Instance::ProductCopyKeysRequest() {
+	auto result = QVector<MTPstring>();
+	for (const auto key : kProductCopyKeys) {
+		result.push_back(MTP_string(key));
+	}
+	return result;
+}
+
+void Instance::applyProductCopy(const MTPVector<MTPLangPackString> &strings) {
+	for (const auto &string : strings.v) {
+		HandleString(string, [&](auto &&key, auto &&value) {
+			if (IsProductCopyKey(key)) {
+				applyValue(key, value);
+			}
+		}, [&](auto &&key) {
+			if (IsProductCopyKey(key)) {
+				resetValue(key);
+			}
+		});
+	}
+	if (!_derived) {
+		_updated.fire({});
+	}
+}
+
+bool Instance::resetOfficialTelegramProductCopy() {
+	auto result = _base && _base->resetOfficialTelegramProductCopy();
+	for (const auto key : kProductCopyKeys) {
+		const auto bytes = QByteArray(key);
+		if (_nonDefaultValues.contains(bytes)) {
+			resetValue(bytes);
+			result = true;
+		}
+	}
+	if (result && !_derived) {
+		_updated.fire({});
+	}
+	return result;
+}
 
 void Instance::applyValue(const QByteArray &key, const QByteArray &value) {
 	if (IsClientIdentityKey(key)) {
@@ -777,6 +838,7 @@ void Instance::updatePluralRules() {
 			: LanguageIdOrDefault(_id);
 	}
 	UpdatePluralRules(_pluralId);
+	Ui::Text::SetUpperLanguage(_pluralId);
 }
 
 void Instance::resetValue(const QByteArray &key) {

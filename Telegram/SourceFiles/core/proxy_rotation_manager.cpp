@@ -58,7 +58,10 @@ std::vector<not_null<Main::Account*>> ProxyRotationManager::productionAccounts()
 	auto result = std::vector<not_null<Main::Account*>>();
 	for (const auto &entry : App().domain().accounts()) {
 		const auto account = entry.account.get();
-		if (!account->sessionExists() || account->mtp().isTestMode()) {
+		if (!account->sessionExists()
+			|| account->mtp().isTestMode()
+			|| !account->mtp().proxyEnabled()) {
+			// OperaGram: an account going direct says nothing of the proxy.
 			continue;
 		}
 		result.push_back(account);
@@ -67,14 +70,14 @@ std::vector<not_null<Main::Account*>> ProxyRotationManager::productionAccounts()
 }
 
 not_null<Main::Account*> ProxyRotationManager::accountForChecks() const {
-	if (App().someSessionExists()
-		&& App().activeAccount().sessionExists()
-		&& !App().activeAccount().mtp().isTestMode()) {
-		return &App().activeAccount();
+	for (const auto account : productionAccounts()) {
+		if (account->mtp().canUseMtprotoProxy()) {
+			return account;
+		}
 	}
-	const auto accounts = productionAccounts();
-	Expects(!accounts.empty());
-	return accounts.front();
+	const auto result = App().domain().maybeProductionAccount();
+	Expects(result != nullptr);
+	return result;
 }
 
 auto ProxyRotationManager::find(

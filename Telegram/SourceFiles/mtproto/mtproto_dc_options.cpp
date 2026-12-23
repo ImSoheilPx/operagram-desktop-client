@@ -23,9 +23,9 @@ constexpr auto kVersion = 2;
 using namespace details;
 
 struct BuiltInDc {
-	int id;
-	const char *ip;
-	int port;
+	int id = 0;
+	const char *ip = nullptr;
+	int port = 0;
 };
 
 // patch by onysd
@@ -265,6 +265,40 @@ void DcOptions::setPublicKeysFromPem(const QString &pem) {
 		return;
 	}
 	LOG(("MTP Error: could not read custom public RSA key."));
+}
+
+bool DcOptions::usesTelegramPublicKeys() const {
+	// Parsed once: this is now asked on every connection refresh and by
+	// connection-state UI (Instance::canUseMtprotoProxy), not only for
+	// the api_id at initConnection time.
+	const auto parse = [](const auto &list) {
+		auto result = base::flat_set<uint64>();
+		for (const auto key : list) {
+			const auto parsed = RSAPublicKey(
+				bytes::make_span(key, strlen(key)));
+			if (parsed.valid()) {
+				result.emplace(parsed.fingerprint());
+			}
+		}
+		return result;
+	};
+	static const auto production = parse(
+		gsl::make_span(kTelegramPublicRSAKeys));
+	static const auto test = parse(
+		gsl::make_span(kTelegramTestPublicRSAKeys));
+	const auto &telegram = (_environment == Environment::Test)
+		? test
+		: production;
+	ReadLocker lock(this);
+	if (_publicKeys.empty()) {
+		return false;
+	}
+	for (const auto &[fingerprint, key] : _publicKeys) {
+		if (!telegram.contains(fingerprint)) {
+			return false;
+		}
+	}
+	return true;
 }
 
 Environment DcOptions::environment() const {
@@ -543,7 +577,7 @@ QByteArray DcOptions::serialize() const {
 		count += keysInDc.second.size();
 	}
 	struct SerializedPublicKey {
-		DcId dcId;
+		DcId dcId = 0;
 		bytes::vector n;
 		bytes::vector e;
 	};

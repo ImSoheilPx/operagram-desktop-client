@@ -8,8 +8,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/text/format_values.h"
 
 #include "base/unixtime.h"
-#include "lang/lang_keys.h"
 #include "countries/countries_instance.h"
+#include "lang/lang_keys.h"
 
 #include <QtCore/QLocale>
 #include <locale>
@@ -606,7 +606,8 @@ QString FormatPhone(QString phone) {
 	if (phone.isEmpty()) {
 		return QString();
 	}
-	if (phone.at(0) == '0') {
+	if (phone.at(0) == '0'
+		&& !Countries::Instance().byCode().contains(u"0"_q)) {
 		return phone;
 	}
 	phone = phone.remove(QChar::Space);

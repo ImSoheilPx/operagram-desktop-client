@@ -7,40 +7,40 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "window/themes/window_theme.h"
 
-#include "window/themes/window_theme_preview.h"
-#include "window/themes/window_themes_chat.h"
-#include "window/themes/window_themes_embedded.h"
-#include "window/themes/window_theme_editor.h"
-#include "window/window_controller.h"
-#include "platform/platform_specific.h"
-#include "mainwidget.h"
-#include "main/main_session.h"
 #include "apiwrap.h"
-#include "storage/localstorage.h"
-#include "storage/localimageloader.h"
-#include "storage/file_upload.h"
-#include "base/random.h"
-#include "base/parse_helper.h"
-#include "base/zlib_help.h"
-#include "base/unixtime.h"
 #include "base/crc32hash.h"
 #include "base/never_freed_pointer.h"
+#include "base/parse_helper.h"
 #include "base/qt_signal_producer.h"
-#include "data/data_session.h"
+#include "base/random.h"
+#include "base/unixtime.h"
+#include "base/zlib_help.h"
+#include "boxes/background_box.h"
+#include "core/application.h"
 #include "data/data_document_resolver.h"
+#include "data/data_session.h"
+#include "lang/lang_keys.h"
 #include "main/main_account.h" // Account::local.
 #include "main/main_domain.h" // Domain::activeSessionValue.
-#include "lang/lang_keys.h"
+#include "main/main_session.h"
+#include "mainwidget.h"
+#include "platform/platform_specific.h"
+#include "storage/file_upload.h"
+#include "storage/localimageloader.h"
+#include "storage/localstorage.h"
+#include "ui/boxes/confirm_box.h"
 #include "ui/chat/chat_theme.h"
 #include "ui/chat/chat_theme_readability.h"
 #include "ui/image/image.h"
 #include "ui/image/image_prepare.h"
 #include "ui/style/style_palette_colorizer.h"
 #include "ui/ui_utility.h"
-#include "ui/boxes/confirm_box.h"
-#include "boxes/background_box.h"
-#include "core/application.h"
 #include "webview/webview_common.h"
+#include "window/themes/window_theme_editor.h"
+#include "window/themes/window_theme_preview.h"
+#include "window/themes/window_themes_chat.h"
+#include "window/themes/window_themes_embedded.h"
+#include "window/window_controller.h"
 
 #include <QtCore/QBuffer>
 #include <QtCore/QJsonDocument>
@@ -55,6 +55,8 @@ namespace {
 
 constexpr auto kBackgroundSizeLimit = 25 * 1024 * 1024;
 constexpr auto kNightThemeFile = ":/gui/night.tdesktop-theme"_cs;
+constexpr auto kOperagramTelegramNightThemeFile
+	= ":/gui/night-telegram.tdesktop-theme"_cs; // OperaGram.
 constexpr auto kDarkValueThreshold = 0.5;
 
 struct Applying {
@@ -72,7 +74,7 @@ inline bool AreTestingTheme() {
 
 [[nodiscard]] QImage ReadDefaultImage() {
 	return Ui::ReadBackgroundImage(
-		u":/gui/art/background.tgv"_q,
+		Data::DefaultWallPaperPatternPath(), // OperaGram: the active server's.
 		QByteArray(),
 		true
 	).image;
@@ -85,7 +87,11 @@ inline bool AreTestingTheme() {
 }
 
 QByteArray readThemeContent(const QString &path) {
-	QFile file(path);
+	// OperaGram: the embedded Tinted (night) theme carries the Night grid on
+	// self-hosted servers and Telegram's stock background on official Telegram.
+	QFile file((path == kNightThemeFile.utf16() && !Data::OperagramGridDefault())
+		? kOperagramTelegramNightThemeFile.utf16()
+		: path);
 	if (!file.exists()) {
 		LOG(("Theme Error: theme file not found: %1").arg(path));
 		return QByteArray();
@@ -579,6 +585,10 @@ void ChatBackground::start() {
 		}
 	}, _lifetime);
 
+	// OperaGram: the built-in default follows the active account's server.
+	Data::SetOperagramGridDefault(!Core::App().domain().started()
+		|| !Main::Domain::AccountIsTelegram(&Core::App().activeAccount()));
+
 	initialRead();
 
 	Core::App().domain().activeSessionValue(
@@ -587,6 +597,12 @@ void ChatBackground::start() {
 	}) | rpl::on_next([=](Main::Session *session) {
 		_session = session;
 		checkUploadWallPaper();
+		operagramCheckServerDefault(); // OperaGram.
+	}, _lifetime);
+
+	Core::App().domain().activeChanges(
+	) | rpl::on_next([=] {
+		operagramCheckServerDefault(); // OperaGram.
 	}, _lifetime);
 
 	rpl::combine(
@@ -726,6 +742,43 @@ void ChatBackground::checkUploadWallPaper() {
 	});
 }
 
+// OperaGram: when the active account's server type changes, the built-in
+// default switches between Telegram's and the OperaGram grid. Only a default
+// background is redrawn: the default paper, or the embedded Tinted theme's own
+// background. A background the user picked stays, it is app-wide.
+void ChatBackground::operagramCheckServerDefault() {
+	if (!Core::App().domain().started()) {
+		return;
+	}
+	const auto grid = !Main::Domain::AccountIsTelegram(
+		&Core::App().activeAccount());
+	if (grid == Data::OperagramGridDefault()) {
+		return;
+	}
+	Data::SetOperagramGridDefault(grid);
+	if (!started() || _editingTheme.has_value() || AreTestingTheme()) {
+		return;
+	}
+	if (Data::IsDefaultWallPaper(_paper)) {
+		const auto resetAdjustable = !nightMode()
+			&& _themeObject.pathAbsolute.isEmpty();
+		if (resetAdjustable) {
+			restoreAdjustableColors();
+		}
+		set(Data::DefaultWallPaper());
+		if (resetAdjustable) {
+			_updates.fire({ BackgroundUpdate::Type::TestingTheme, tile() });
+			_updates.fire({ BackgroundUpdate::Type::ApplyingTheme, tile() });
+		}
+	} else if (Data::IsThemeWallPaper(_paper)
+		&& nightMode()
+		&& !_themeObject.cloud.id
+		&& _themeObject.pathAbsolute == NightThemePath()) {
+		ApplyDefaultWithPath(NightThemePath());
+		KeepApplied();
+	}
+}
+
 QImage ChatBackground::postprocessBackgroundImage(QImage image) {
 	return PostprocessBackgroundImage(std::move(image), _paper);
 }
@@ -772,7 +825,10 @@ void ChatBackground::set(const Data::WallPaper &paper, QImage image) {
 			}
 		} else if (Data::IsDefaultWallPaper(_paper)
 			|| (_paper.backgroundColors().empty() && image.isNull())) {
-			setPaper(Data::DefaultWallPaper().withParamsFrom(_paper));
+			// OperaGram: a saved default keeps Telegram's colours, use ours.
+			setPaper(Data::IsDefaultWallPaper(_paper)
+				? Data::DefaultWallPaper()
+				: Data::DefaultWallPaper().withParamsFrom(_paper));
 			image = ReadDefaultImage();
 		}
 		Local::writeBackground(
@@ -882,7 +938,8 @@ bool ChatBackground::adjustPaletteRequired() {
 	} else if (isNonDefaultThemeOrBackground() || nightMode()) {
 		return !usingThemeBackground();
 	}
-	return !usingDefaultBackground();
+	// OperaGram: the stock service colours suit Telegram's green default only.
+	return Data::OperagramGridDefault() || !usingDefaultBackground();
 }
 
 std::optional<Data::CloudTheme> ChatBackground::editingTheme() const {

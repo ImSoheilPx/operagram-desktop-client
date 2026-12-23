@@ -24,27 +24,31 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "lottie/lottie_icon.h"
 #include "main/main_session.h"
+#include "operagram/operagram_product_names.h"
 #include "settings/sections/settings_main.h"
 #include "settings/sections/settings_premium.h"
 #include "settings/settings_builder.h"
 #include "settings/settings_common_session.h"
 #include "ui/boxes/confirm_box.h"
-#include "ui/empty_userpic.h"
-#include "ui/filter_icons.h"
 #include "ui/layers/generic_box.h"
-#include "ui/painter.h"
-#include "ui/rect.h"
 #include "ui/text/text_utilities.h"
-#include "ui/ui_utility.h"
-#include "ui/vertical_list.h"
+#include "ui/widgets/fields/input_field.h"
 #include "ui/widgets/box_content_divider.h"
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/checkbox.h"
-#include "ui/widgets/fields/input_field.h"
 #include "ui/widgets/labels.h"
 #include "ui/wrap/slide_wrap.h"
+#include "ui/empty_userpic.h"
+#include "ui/filter_icons.h"
+#include "ui/filter_title_icon.h"
+#include "ui/painter.h"
+#include "ui/power_saving.h"
+#include "ui/rect.h"
+#include "ui/ui_utility.h"
+#include "ui/vertical_list.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
+
 #include "styles/style_boxes.h"
 #include "styles/style_chat_helpers.h"
 #include "styles/style_layers.h"
@@ -101,6 +105,8 @@ private:
 	Ui::Text::String _title;
 	QString _status;
 	Ui::FilterIcon _icon = Ui::FilterIcon();
+	Ui::FilterEmojiIconPaint _paintEmoji;
+	rpl::lifetime _titleIconLifetime;
 	std::optional<uint8> _colorIndex;
 	float64 _colorIndexProgress = 1.;
 
@@ -204,9 +210,24 @@ void FilterRowButton::updateData(
 	Expects(_session != nullptr);
 
 	const auto title = filter.title();
+	_titleIconLifetime.destroy();
+	const auto titleIcon = (_state == State::Suggested)
+		? Ui::FilterTitleIcon()
+		: Ui::ResolveFilterTitleIcon(
+			_session,
+			filter,
+			title,
+			this,
+			_titleIconLifetime,
+			[=] { updateData(filter, true); });
+	_paintEmoji = Ui::MakeFilterEmojiIcon(
+		this,
+		titleIcon,
+		title.isStatic,
+		[] { return On(PowerSaving::kEmojiChat); });
 	_title.setMarkedText(
 		st::contactsNameStyle,
-		title.text,
+		Ui::FilterTitleWithoutIcon(title.text, titleIcon),
 		kMarkupTextOptions,
 		Core::TextContext({
 			.session = _session,
@@ -217,6 +238,8 @@ void FilterRowButton::updateData(
 	_colorIndex = filter.colorIndex();
 	if (!ignoreCount) {
 		updateCount(filter);
+	} else {
+		update();
 	}
 }
 
@@ -283,7 +306,7 @@ void FilterRowButton::setColorIndexProgress(float64 progress) {
 }
 
 void FilterRowButton::paintEvent(QPaintEvent *e) {
-	auto p = Painter(this);
+	auto p = QPainter(this);
 
 	const auto over = isOver() || isDown();
 	if (_state == State::Normal) {
@@ -326,7 +349,8 @@ void FilterRowButton::paintEvent(QPaintEvent *e) {
 
 	p.setFont(st::contactsStatusFont);
 	p.setPen(st::contactsStatusFg);
-	p.drawTextLeft(
+	Ui::DrawTextLeft(
+		p,
 		left,
 		st::contactsPadding.top() + st::contactsStatusTop,
 		width(),
@@ -334,6 +358,18 @@ void FilterRowButton::paintEvent(QPaintEvent *e) {
 
 	if (_state != State::Suggested) {
 		const auto icon = Ui::LookupFilterIcon(_icon).normal;
+		const auto color = (over
+			? st::activeButtonBgOver
+			: st::activeButtonBg)->c;
+		const auto size = st::settingsIconAdd.size();
+		const auto rect = myrtlrect(
+			st::settingsButtonActive.iconLeft,
+			(height() - size.height()) / 2,
+			size.width(),
+			size.height());
+		if (_paintEmoji && _paintEmoji(p, rect, color)) {
+			return;
+		}
 
 		auto hq = PainterHighQualityEnabler(p);
 		const auto iconWidth = icon->width() - style::ConvertScale(9);
@@ -349,9 +385,7 @@ void FilterRowButton::paintEvent(QPaintEvent *e) {
 			0,
 			0,
 			width(),
-			(over
-				? st::activeButtonBgOver
-				: st::activeButtonBg)->c);
+			color);
 	}
 }
 
@@ -1073,12 +1107,15 @@ void BuildTagsSection(SectionBuilder &builder, not_null<FoldersState*> state) {
 			rpl::conditional(
 				rpl::duplicate(premium),
 				tr::lng_filters_enable_tags_about(tr::rich),
-				tr::lng_filters_enable_tags_about_premium(
-					lt_link,
-					tr::lng_effect_premium_link() | rpl::map([](QString t) {
-						return tr::link(std::move(t), u"internal:"_q);
-					}),
-					tr::rich)));
+				Operagram::RewriteProductNames(
+					session,
+					tr::lng_filters_enable_tags_about_premium(
+						lt_link,
+						tr::lng_effect_premium_link(
+						) | rpl::map([](QString t) {
+							return tr::link(std::move(t), u"internal:"_q);
+						}),
+						tr::rich))));
 		about->setClickHandlerFilter([=](const auto &...) {
 			Settings::ShowPremium(ctx.controller, u"folder_tags"_q);
 			return true;

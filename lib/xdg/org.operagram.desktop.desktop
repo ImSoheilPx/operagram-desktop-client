@@ -1,6 +1,7 @@
 [Desktop Entry]
 Name=OperaGram
-Comment=New era of messaging
+Comment=Open messenger for your own server, a public one or Telegram
+Comment[uk]=Відкритий месенджер для власного сервера, публічного чи Telegram
 TryExec=OperaGram
 Exec=OperaGram -- %U
 Icon=org.operagram.desktop
@@ -8,8 +9,8 @@ Terminal=false
 StartupWMClass=org.operagram.desktop
 Type=Application
 Categories=Chat;Network;InstantMessaging;Qt;
-MimeType=x-scheme-handler/tg;x-scheme-handler/oprag;x-scheme-handler/tonsite;x-scheme-handler/ton;
-Keywords=tg;chat;im;messaging;messenger;sms;tdesktop;operagram;
+MimeType=x-scheme-handler/tg;x-scheme-handler/owpg;x-scheme-handler/tonsite;x-scheme-handler/ton;
+Keywords=tg;telegram;chat;im;messaging;messenger;sms;tdesktop;operagram;selfhosted;
 Actions=quit;
 DBusActivatable=true
 SingleMainWindow=true
