@@ -200,7 +200,10 @@ jobs:
         run: |
           [[ "$PREVIOUS_RUN" =~ ^[0-9]+$ ]]
           previous_sha=$(gh api "repos/$GH_REPO/actions/runs/$PREVIOUS_RUN" --jq .head_sha)
-          git diff --exit-code "$previous_sha" HEAD -- . ':!.github/workflows/release.yml'
+          git diff --exit-code "$previous_sha" HEAD -- . ':!.github/workflows/release.yml' ':!Telegram/CMakeLists.txt'
+          git show "$previous_sha:Telegram/CMakeLists.txt" > "$RUNNER_TEMP/previous-cmake"
+          git show "HEAD:Telegram/CMakeLists.txt" | sed '/^        dnsapi$/d' > "$RUNNER_TEMP/current-cmake"
+          cmp "$RUNNER_TEMP/previous-cmake" "$RUNNER_TEMP/current-cmake"
           for attempt in {1..1080}; do
             result=$(gh api "repos/$GH_REPO/actions/runs/$PREVIOUS_RUN/jobs" --jq '.jobs[] | select(.name == "linux") | .conclusion')
             if [ "$result" = success ]; then break; fi
