@@ -15,6 +15,7 @@ ENV PKG_CONFIG_PATH=/opt/rh/$TOOLSET/root/usr/lib64/pkgconfig:/opt/rh/$TOOLSET/r
 RUN --mount=type=cache,target=/var/cache/dnf <<EOF
 dnf -y upgrade
 dnf -y install epel-release
+sed -i -e '/^metalink=/s/^/#/' -e 's|^#baseurl=https\?://download.example/pub/epel/|baseurl=https://dl.fedoraproject.org/pub/epel/|' /etc/yum.repos.d/epel.repo
 dnf config-manager --set-enabled powertools
 dnf -y install cmake autoconf automake libtool pkgconfig make patch git \
 	python3.11-pip python3.11-devel gperf flex bison clang-tools-extra \

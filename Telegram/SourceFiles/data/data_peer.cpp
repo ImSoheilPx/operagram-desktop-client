@@ -1026,8 +1026,7 @@ bool PeerData::hideEmojiStatus() const {
 	if (const auto to = migrateTo()) {
 		return to->hideEmojiStatus();
 	}
-	const auto settings = barSettings();
-	return settings && (*settings & PeerBarSetting::ReportSpam);
+	return isScam() || isFake();
 }
 
 QString PeerData::requestChatTitle() const {

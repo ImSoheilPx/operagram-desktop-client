@@ -659,6 +659,24 @@ namespace {
 		handler).widget;
 }
 
+void ApplyUniqueGiftValue(
+		Data::UniqueGiftValue &value,
+		const MTPDpayments_uniqueStarGiftValueInfo &data) {
+	value.currency = qs(data.vcurrency());
+	value.valuePrice = data.vvalue().v;
+	value.initialSaleDate = data.vinitial_sale_date().v;
+	value.initialPriceStars = CreditsAmount(data.vinitial_sale_stars().v);
+	value.initialSalePrice = data.vinitial_sale_price().v;
+	value.lastSaleDate = data.vlast_sale_date().value_or_empty();
+	value.lastSalePrice = data.vlast_sale_price().value_or_empty();
+	value.lastSaleFragment = data.is_last_sale_on_fragment();
+	value.minimumPrice = data.vfloor_price().value_or_empty();
+	value.averagePrice = data.vaverage_price().value_or_empty();
+	value.forSaleOnTelegram = data.vlisted_count().value_or_empty();
+	value.forSaleOnFragment = int(data.vfragment_listed_count().value_or_empty());
+	value.fragmentUrl = qs(data.vfragment_listed_url().value_or_empty());
+}
+
 [[nodiscard]] object_ptr<Ui::RpWidget> MakeUniqueGiftValueValue(
 		not_null<Ui::TableLayout*> table,
 		std::shared_ptr<ChatHelpers::Show> show,
@@ -689,25 +707,11 @@ namespace {
 		)).done([=](const MTPpayments_UniqueStarGiftValueInfo &result) {
 			*loading = false;
 
-			const auto &data = result.data();
-			value->currency = qs(data.vcurrency());
-			value->valuePrice = data.vvalue().v;
-			value->initialSaleDate = data.vinitial_sale_date().v;
-			value->initialPriceStars = CreditsAmount(
-				data.vinitial_sale_stars().v);
-			value->initialSalePrice = data.vinitial_sale_price().v;
-			value->lastSaleDate = data.vlast_sale_date().value_or_empty();
-			value->lastSalePrice = data.vlast_sale_price().value_or_empty();
-			value->lastSaleFragment = data.is_last_sale_on_fragment();
-			value->minimumPrice = data.vfloor_price().value_or_empty();
-			value->averagePrice = data.vaverage_price().value_or_empty();
-			value->forSaleOnTelegram = data.vlisted_count().value_or_empty();
-			value->forSaleOnFragment = int(
-				data.vfragment_listed_count().value_or_empty());
-			value->fragmentUrl = qs(
-				data.vfragment_listed_url().value_or_empty());
+			ApplyUniqueGiftValue(*value, result.data());
 
 			show->show(Box(Settings::UniqueGiftValueBox, show, entry, st));
+		}).fail([=] {
+			*loading = false;
 		}).send();
 	};
 	return MakeValueWithSmallButton(
@@ -1744,6 +1748,26 @@ void AddStarGiftTable(
 				table,
 				tr::lng_gift_unique_value(),
 				MakeUniqueGiftValueValue(table, show, entry, st));
+		} else if (!unique->slug.isEmpty()) {
+			const auto weak = base::make_weak(table);
+			show->session().api().request(MTPpayments_GetUniqueStarGiftValueInfo(
+				MTP_string(unique->slug)
+			)).done([weak, show, entry, st](const MTPpayments_UniqueStarGiftValueInfo &result) {
+				const auto table = weak.get();
+				const auto &data = result.data();
+				if (!table || data.vvalue().v <= 0 || data.vcurrency().v.isEmpty()) {
+					return;
+				}
+				const auto unique = entry.uniqueGift;
+				if (!unique->value) {
+					unique->value = std::make_shared<Data::UniqueGiftValue>();
+					ApplyUniqueGiftValue(*unique->value, data);
+				}
+				AddTableRow(
+					table,
+					tr::lng_gift_unique_value(),
+					MakeUniqueGiftValueValue(table, show, entry, st));
+			}).send();
 		}
 		const auto &original = unique->originalDetails;
 		if (original.recipientId) {
