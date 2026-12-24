@@ -44,7 +44,7 @@
 ; Never change it: Windows ties the installed copy and its uninstall entry to
 ; it. Deliberately not Telegram Desktop's {53F49750-...} (still the app's own
 ; AppId in core/version.h): that one would take over Telegram's entry.
-#define MyAppId "8491CE25-14B2-4409-A178-5A27C8716CBE"
+#define MyAppId "D60EC0DA-F239-4B08-88D0-4C5DA6F49A65"
 #define ArtDir SourcePath + "..\..\Telegram\Resources\OperaGram\art\"
 
 [Setup]
@@ -200,14 +200,14 @@ end;
   app picks it (Logs::start): -workdir if it was started with one, else
   TelegramForcePortable or the exe's own folder, else %APPDATA%\OperaGram
   Desktop when the exe's folder is read-only. The oprag:// handler names the
-  copy that ran last; owpg is OperaGram's own scheme. }
+  copy that ran last; oprag is OperaGram's own scheme. }
 procedure FindOldCopy;
 var
   Command, Exe, WorkDir, Dir: String;
 begin
   ImportSource := '';
   ImportExe := '';
-  if RegQueryStringValue(HKCU, 'Software\Classes\owpg\shell\open\command',
+  if RegQueryStringValue(HKCU, 'Software\Classes\oprag\shell\open\command',
     '', Command) then
   begin
     ParseHandler(Command, Exe, WorkDir);
@@ -343,7 +343,7 @@ begin
     Exe := ExpandConstant('{app}\{#MyAppExeName}');
     RegisterUrlScheme('tg', 'OperaGram Link', Exe);
     RegisterUrlScheme('tonsite', 'TonSite Link', Exe);
-    RegisterUrlScheme('owpg', 'OperaGram Link', Exe);
+    RegisterUrlScheme('oprag', 'OperaGram Link', Exe);
     RegisterUrlScheme('ton', 'Ton Link', Exe);
   end;
 end;
@@ -365,7 +365,7 @@ var
 begin
   SetArrayLength(Schemes, 4);
   Schemes[0] := 'tg';
-  Schemes[1] := 'owpg';
+  Schemes[1] := 'oprag';
   Schemes[2] := 'ton';
   Schemes[3] := 'tonsite';
   for I := 0 to GetArrayLength(Schemes) - 1 do
@@ -376,7 +376,7 @@ begin
     begin
       RegDeleteKeyIncludingSubkeys(HKCU,
         'Software\Classes\tdesktop.' + Schemes[I]);
-      if Schemes[I] = 'owpg' then
+      if Schemes[I] = 'oprag' then
       begin
         RegDeleteKeyIncludingSubkeys(HKCU, 'Software\OperagramDesktop');
         RegDeleteValue(HKCU, 'Software\RegisteredApplications',
@@ -403,8 +403,8 @@ begin
   else if (CurUninstallStep = usPostUninstall) and DirExists(App + '\tdata')
     and not UninstallSilent then
   begin
-    if MsgBox(FmtMessage(CustomMessage('UninstallDeleteData'), [App]),
+    if MsgBox(FmtMessage(CustomMessage('UninstallDeleteData'), [App + '\tdata']),
       mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
-      DelTree(App, True, True, True);
+      DelTree(App + '\tdata', True, True, True);
   end;
 end;
