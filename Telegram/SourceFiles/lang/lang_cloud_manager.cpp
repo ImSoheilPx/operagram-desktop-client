@@ -165,7 +165,6 @@ CloudManager::CloudManager(Instance &langpack)
 		return (account != nullptr);
 	}) | rpl::on_next_done([=](Main::Account *account) {
 		const auto scope = Operagram::ServerScopeKeyForAccount(account);
-		const auto serverChanged = _lastServerScope && (*_lastServerScope != scope);
 		_lastServerScope = scope;
 		*mtpLifetime = account->mtpMainSessionValue(
 		) | rpl::on_next([=](not_null<MTP::Instance*> instance) {
