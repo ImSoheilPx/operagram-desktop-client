@@ -8,7 +8,7 @@
   scripts\windows-installer\OperaGram.iss. build-windows.ps1 calls this after
   every Release build; run it by hand to repack an existing exe:
 
-    .\scripts\build-windows-installer.ps1 -Exe out\Release\OperaGram.exe -Release 11
+    .\scripts\build-windows-installer.ps1 -Exe out\Release\OperaGram.exe -Release 0.1.3
 
   The installer is per-user (no admin, no UAC) and installs to
   %LOCALAPPDATA%\Programs\OperaGram. Both files go to the GitHub release:
@@ -22,7 +22,7 @@
 #>
 param(
     [string]$Exe,
-    # Release number as in the tag: 11 for O11, 11.1 for O11.1, 0 = dev build.
+    # Numeric release version, without the v prefix.
     [string]$Release = $env:OPERAGRAM_BUILD,
     [string]$OutDir,
     [string]$Iscc = $env:OPERAGRAM_ISCC
@@ -64,9 +64,7 @@ try {
 
     if ([string]::IsNullOrWhiteSpace($Release)) { $Release = '0.0.0' }
     if ($Release -notmatch '^\d+\.\d+\.\d+$') { throw "Release must be major.minor.patch (got '$Release')" }
-    # Windows wants a numeric version (Apps & features, file properties):
-    # O11 -> 11.0, O11.1 -> 11.1. The label is what people read.
-    $version = if ($Release.Contains('.')) { $Release } else { "$Release.0" }
+    $version = $Release
     $label = if ($Release -eq '0.0.0') { 'dev' } else { "v$Release" }
 
     $compiler = Find-Iscc
