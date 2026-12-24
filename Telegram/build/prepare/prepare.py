@@ -2103,7 +2103,7 @@ win:
     echo pub use ::tmarkdown_c;>> src\\lib.rs
     copy /Y ..\\patches\\tdesktop_rust\\Cargo.toml .
     copy /Y ..\\patches\\tdesktop_rust\\Cargo.lock .
-    cargo rustc --locked --lib --release ^
+    cargo rustc --lib --release ^
         --crate-type staticlib --crate-type cdylib ^
         %RUST_BUILD_STD% ^
         --target %RUST_TARGET% ^
