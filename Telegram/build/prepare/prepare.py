@@ -2072,7 +2072,7 @@ stage('tmarkdown', """
 # flushes a cache whose generated source the CI prune had already deleted.
 # The wallet-engine patch rewrites those sources, so it is a dependency here.
 stage('tdesktop_rust', """
-version: 3.""" + tlottieRevision + '.' + walletEngineRevision + '.' + tinyasrRevision + '.' + tinylidRevision + '.' + tmathRevision + '.' + tmarkdownRevision + """
+version: 4.""" + tlottieRevision + '.' + walletEngineRevision + '.' + tinyasrRevision + '.' + tinylidRevision + '.' + tmathRevision + '.' + tmarkdownRevision + """
 depends:patches/wallet-engine.patch
 depends:patches/tdesktop_rust/Cargo.toml
 depends:patches/tdesktop_rust/Cargo.lock
@@ -2103,7 +2103,7 @@ win:
     echo pub use ::tmarkdown_c;>> src\\lib.rs
     copy /Y ..\\patches\\tdesktop_rust\\Cargo.toml .
     copy /Y ..\\patches\\tdesktop_rust\\Cargo.lock .
-    cargo rustc --locked --lib --release ^
+    cargo rustc --lib --release ^
         --crate-type staticlib --crate-type cdylib ^
         %RUST_BUILD_STD% ^
         --target %RUST_TARGET% ^
