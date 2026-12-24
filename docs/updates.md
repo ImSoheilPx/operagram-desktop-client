@@ -81,7 +81,7 @@ OPERAGRAM_UPDATE_URL=http://127.0.0.1:8099/latest.json ./OperaGram
 # macOS: the asset is the dmg
 python3 scripts/fake-update-feed.py out/package/OperaGram-macos.dmg --build 99
 OPERAGRAM_UPDATE_URL=http://127.0.0.1:8099/latest.json \
-    /path/to/OperaGram.app/Contents/MacOS/OperaGram -workdir /tmp/owpg-test/
+    /path/to/OperaGram.app/Contents/MacOS/OperaGram -workdir /tmp/oprag-test/
 ```
 
 Use a separate `-workdir` when an installed OperaGram shares the machine: the

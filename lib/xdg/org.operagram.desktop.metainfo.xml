@@ -98,7 +98,7 @@
         <binary>OperaGram</binary>
         <dbus type="session">org.operagram.desktop</dbus>
         <mediatype>x-scheme-handler/tg</mediatype>
-        <mediatype>x-scheme-handler/owpg</mediatype>
+        <mediatype>x-scheme-handler/oprag</mediatype>
         <mediatype>x-scheme-handler/tonsite</mediatype>
         <mediatype>x-scheme-handler/ton</mediatype>
     </provides>
