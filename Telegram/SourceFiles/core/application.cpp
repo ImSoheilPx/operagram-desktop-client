@@ -1624,7 +1624,7 @@ bool Application::openOperagramUrl(const QString &url, QVariant context) {
 		if (_lastActivePrimaryWindow) {
 			_lastActivePrimaryWindow->activate();
 			_lastActivePrimaryWindow->show(Ui::MakeInformBox(
-				tr::lng_operagram_oprag_other_server(tr::now) + u"\n"_q + host));
+				tr::lng_operagram_owpg_other_server(tr::now) + u"\n"_q + host));
 		}
 		return true;
 	}
