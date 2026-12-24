@@ -2126,7 +2126,7 @@ win:
     copy ..\\tmath\\include\\tmath.h out\\include\\tmath\\tmath.h
     xcopy /E /I /Y /Q ..\\tmath\\replay out\\include\\tmath
     copy ..\\tmarkdown\\include\\tmarkdown.h out\\include\\tmarkdown\\tmarkdown.h
-    cargo run --manifest-path ..\\wallet-engine\\bindgen\\cpp\\bindgen\\Cargo.toml --locked -- ^
+    cargo run --manifest-path ..\\wallet-engine\\bindgen\\cpp\\bindgen\\Cargo.toml -- ^
         --library --out-dir out\\include\\wallet_engine ^
         target\\%RUST_TARGET%\\release\\tdesktop_rust.dll
     move out\\include\\wallet_engine\\wallet_engine.cpp out\\src\\wallet_engine\\wallet_engine.cpp
