@@ -16,6 +16,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "lang/lang_tag.h"
 #include "main/main_session.h"
+#include "operagram/operagram_servers.h"
 #include "ui/chat/chat_style.h"
 #include "ui/controls/ton_common.h"
 #include "ui/text/text_utilities.h"
@@ -296,10 +297,12 @@ rpl::producer<MyGiftsDescriptor> PeerUniqueGiftsSlice(
 	return [=](auto consumer) {
 		using Flag = MTPpayments_GetSavedStarGifts::Flag;
 		const auto session = &peer->session();
+		const auto official = Operagram::AccountUsesTelegramServer(
+			&session->account());
 		const auto requestId = session->api().request(
 			MTPpayments_GetSavedStarGifts(
 			MTP_flags(Flag::f_exclude_upgradable
-				| Flag::f_exclude_unupgradable
+				| (official ? Flag::f_exclude_unupgradable : Flag())
 				| Flag::f_exclude_unlimited
 				| ((type == MyUniqueType::OnlyOwned)
 					? Flag::f_exclude_hosted
@@ -322,7 +325,9 @@ rpl::producer<MyGiftsDescriptor> PeerUniqueGiftsSlice(
 			gifts.list.reserve(data.vgifts().v.size());
 			for (const auto &gift : data.vgifts().v) {
 				if (auto parsed = Api::FromTL(peer, gift)) {
-					gifts.list.push_back(std::move(*parsed));
+					if (parsed->info.unique) {
+						gifts.list.push_back(std::move(*parsed));
+					}
 				}
 			}
 			consumer.put_next(std::move(gifts));

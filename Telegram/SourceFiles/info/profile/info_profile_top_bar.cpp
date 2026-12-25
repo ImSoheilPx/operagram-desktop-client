@@ -1940,11 +1940,22 @@ void TopBar::setupUniqueBadgeTooltip() {
 		if (!id || _localCollectible) {
 			return;
 		}
+		auto title = collectible->title;
+		const auto dash = collectible->slug.lastIndexOf('-');
+		if (dash >= 0) {
+			const auto serial = collectible->slug.mid(dash + 1);
+			bool valid = false;
+			const auto number = serial.toUInt(&valid);
+			const auto tag = u"#"_q + serial;
+			if (valid && number > 0 && !title.endsWith(tag)) {
+				title += u" "_q + tag;
+			}
+		}
 		_badgeTooltip = std::make_unique<Ui::GlareTooltip>(
 			this,
 			st::infoGiftTooltip,
 			st::infoGiftTooltipFont,
-			collectible->title,
+			title,
 			Ui::GlareTooltipColors{
 				.edge = collectible->edgeColor,
 				.center = collectible->centerColor,

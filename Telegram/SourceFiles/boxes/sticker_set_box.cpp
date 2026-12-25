@@ -2553,6 +2553,7 @@ void StickerSetBox::Inner::install() {
 	)).done([=](const MTPmessages_StickerSetInstallResult &result) {
 		installDone(result);
 	}).fail([=] {
+		_installRequest = 0;
 		_errors.fire(Error::NotFound);
 	}).send();
 }
